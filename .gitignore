@@ -1,0 +1,6 @@
+.DS_Store
+.claude/
+.vscode/
+node_modules/
+archive/
+*.blend[0-9]*

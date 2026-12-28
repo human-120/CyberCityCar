@@ -29,6 +29,8 @@ export class CameraRig {
     this.cam.updateProjectionMatrix();
   }
 
+  setView(d) { this.far = d; this.cam.far = d * 1.06; this.cam.updateProjectionMatrix(); }
+
   setMode(mode) {
     if (mode === 'race') mode = this.view;
     if (this.mode !== mode && (mode === 'chase' || mode === 'hood')) this.snap = true;
@@ -62,7 +64,8 @@ export class CameraRig {
       const len = this.shot % 2 ? 15 : 14;
       if (this.shotT > len - 0.45 && !this.cutting) { this.cutting = true; this.onCut?.(); }
       if (this.shotT > len) {
-        this.shot++; this.shotT = 0; this.cutting = false;
+        this.shot++; if (this.shot % 4 === 3 && this.far < 900) this.shot++;      // панораме нужна дальность
+        this.shotT = 0; this.cutting = false;
         if (this.shot % 4 === 1) this.flyIdx = Math.floor(this.track.n * ((this.shot * 0.29) % 1));
       }
       if (this.shot % 2 === 0) {

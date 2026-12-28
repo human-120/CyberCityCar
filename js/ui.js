@@ -1,5 +1,6 @@
 // Меню, настройки, гараж, HUD и сохранение в localStorage.
-import { STORAGE_KEY, DEFAULT_SETTINGS, DEFAULT_GARAGE, PAINTS, RIM_PAINTS, RIM_STYLES, CAR } from './config.js';
+import { STORAGE_KEY, DEFAULT_SETTINGS, DEFAULT_GARAGES, PAINTS, RIM_PAINTS, RIM_STYLES, CARS } from './config.js';
+import { meters } from './nav.js';
 import { setupRating } from './car.js';
 import { clamp } from './util.js';
 
@@ -10,16 +11,28 @@ export function loadStore() {
   let raw = {};
   try { raw = JSON.parse(localStorage.getItem(STORAGE_KEY)) || {}; } catch { /* хранилище недоступно — играем без сохранения */ }
   const pick = (def, src) => Object.fromEntries(Object.entries(def).map(([k, v]) => [k, typeof src?.[k] === typeof v ? src[k] : v]));
-  const store = { settings: pick(DEFAULT_SETTINGS, raw.settings), garage: pick(DEFAULT_GARAGE, raw.garage), best: raw.bestCity?.time > 0 && Array.isArray(raw.bestCity.splits) ? raw.bestCity : null, forest: raw.best };
+  const lap = (b) => (b?.time > 0 && Array.isArray(b.splits) ? b : null);
+  // У каждой машины свои настройки гаража и свой рекорд
+  const store = {
+    settings: pick(DEFAULT_SETTINGS, raw.settings), car: CARS[raw.car] ? raw.car : 'coupe', forest: raw.best,
+    garages: { coupe: pick(DEFAULT_GARAGES.coupe, raw.garage), taycan: pick(DEFAULT_GARAGES.taycan, raw.garageTaycan) },
+    bests: { coupe: lap(raw.bestCity), taycan: lap(raw.bestTaycan) },
+    get garage() { return this.garages[this.car]; },
+    get best() { return this.bests[this.car]; }, set best(v) { this.bests[this.car] = v; },
+  };
   if (!['low', 'medium', 'high'].includes(store.settings.quality)) store.settings.quality = 'medium';
-  if (!RIM_STYLES[store.garage.rimStyle]) store.garage.rimStyle = 0;
-  for (const k of ['color', 'rimColor']) if (!/^#[0-9a-f]{6}$/i.test(store.garage[k])) store.garage[k] = DEFAULT_GARAGE[k];
+  store.settings.drawDistance = clamp(store.settings.drawDistance, 300, 2500);
+  for (const id in store.garages) {
+    const g = store.garages[id];
+    if (!RIM_STYLES[g.rimStyle]) g.rimStyle = 0;
+    for (const k of ['color', 'rimColor']) if (!/^#[0-9a-f]{6}$/i.test(g[k])) g[k] = DEFAULT_GARAGES[id][k];
+  }
   return store;
 }
 export function saveStore(store) {
   // Рекорд лесной трассы (best) остаётся в хранилище, городской лежит отдельно
-  const { settings, garage, best, forest } = store;
-  try { localStorage.setItem(STORAGE_KEY, JSON.stringify({ settings, garage, bestCity: best, best: forest })); } catch { /* приватный режим */ }
+  const { settings, car, garages, bests, forest } = store;
+  try { localStorage.setItem(STORAGE_KEY, JSON.stringify({ settings, car, garage: garages.coupe, garageTaycan: garages.taycan, bestCity: bests.coupe, bestTaycan: bests.taycan, best: forest })); } catch { /* приватный режим */ }
 }
 
 export const formatTime = (t, digits = 1) => {
@@ -30,7 +43,12 @@ export const formatTime = (t, digits = 1) => {
 const FMT = {
   pct: (v) => `${Math.round(v * 100)}%`,
   mm: (v) => `${v > 0 ? '+' : v < 0 ? '−' : ''}${Math.abs(v)} мм`,
+  dist: (v) => meters(v),
   deg: (v) => `${v < 0 ? '−' : ''}${Math.abs(v).toFixed(2).replace('.', ',')}°`,
+};
+const NAV_ICON = {
+  left: 'M30 42V24a8 8 0 0 0-8-8H10M18 7l-9 9 9 9', right: 'M18 42V24a8 8 0 0 1 8-8h12M30 7l9 9-9 9', back: 'M34 42V18a10 10 0 0 0-20 0v14M6 24l8 9 8-9',
+  up: 'M8 40l28-26M22 11h16v16', down: 'M8 10l28 26M22 38h16V22', flag: 'M24 42V8M13 19L24 8l11 11',
 };
 const QUALITY_NOTE = {
   low: 'Без отражений и свечения, меньше мелочей на улицах — для слабых компьютеров.',
@@ -95,7 +113,11 @@ export class UI {
     $('#qualityNote').textContent = QUALITY_NOTE[s.quality];
   }
 
+  selectCar(id) { this.store.car = id; saveStore(this.store); this.syncGarage(); this.buildDial(); this.on.car(id); }
+
   bindGarage() {
+    $('#cars').innerHTML = Object.entries(CARS).map(([id, c]) => `<label><input type="radio" name="car" value="${id}"><span>${c.name}</span></label>`).join('');
+    for (const el of $$('[name="car"]')) el.addEventListener('change', () => this.selectCar(el.value));
     const swatch = (list, key, host) => {
       for (const [hex, name] of list) {
         const b = document.createElement('button');
@@ -112,16 +134,18 @@ export class UI {
     this.syncGarage();
   }
   setCar(k, v) { this.store.garage[k] = v; this.syncGarage(); saveStore(this.store); this.on.garage(k); }
-  resetGarage() { Object.assign(this.store.garage, DEFAULT_GARAGE); this.syncGarage(); saveStore(this.store); this.on.garage('clearance'); }
+  resetGarage() { Object.assign(this.store.garage, DEFAULT_GARAGES[this.store.car]); this.syncGarage(); saveStore(this.store); this.on.garage('clearance'); }
   syncGarage() {
     const g = this.store.garage;
+    for (const el of $$('[name="car"]')) el.checked = el.value === this.store.car;
+    $('#carNote').textContent = CARS[this.store.car].note;
     for (const el of $$('[data-car]')) {
       const v = g[el.dataset.car];
       if (el.type === 'radio') el.checked = +el.value === v;
       else { el.value = v; if (el.type === 'range') this.paintRange(el, v); }
     }
     for (const b of $$('.swatches button')) b.setAttribute('aria-pressed', String(g[b.dataset.key].toLowerCase() === b.dataset.hex));
-    const r = setupRating(g);
+    const r = setupRating(g, CARS[this.store.car]);
     for (const k in r) $(`#rate-${k}`).style.width = `${r[k] * 100}%`;
   }
 
@@ -136,17 +160,18 @@ export class UI {
   buildDial() {
     const C = 110, R = 92, A0 = 140, SW = 260, pt = (a, r) => [C + Math.cos((a * Math.PI) / 180) * r, C + Math.sin((a * Math.PI) / 180) * r].map((v) => v.toFixed(2));
     const arc = (f0, f1) => { const a = A0 + SW * f0, b = A0 + SW * f1; return `M${pt(a, R)}A${R} ${R} 0 ${b - a > 180 ? 1 : 0} 1 ${pt(b, R)}`; };
-    const max = CAR.maxRpm;
-    $('#tachBg').setAttribute('d', arc(0, 1)); $('#tachRed').setAttribute('d', arc(CAR.redline / max, 1)); $('#tachFg').setAttribute('d', arc(0, 1));
+    const spec = CARS[this.store.car], max = spec.maxRpm, ev = !!spec.electric;
+    $('#tachBg').setAttribute('d', arc(0, 1)); $('#tachRed').setAttribute('d', ev ? '' : arc(spec.redline / max, 1)); $('#tachFg').setAttribute('d', arc(0, 1));
     this.tach = $('#tachFg'); this.tachLen = (Math.PI * R * SW) / 180;
     this.tach.style.strokeDasharray = `0 ${this.tachLen}`;
     let t = '';
-    for (let k = 0; k <= 8; k++) { const [x, y] = pt(A0 + (SW * k * 1000) / max, 74); t += `<text x="${x}" y="${y}">${k}</text>`; }
+    // Тахометр у бензиновой машины, мощность в процентах — у электрической
+    for (let k = 0; k <= (ev ? 5 : 8); k++) { const [x, y] = pt(A0 + (ev ? (SW * k) / 5 : (SW * k * 1000) / max), 74); t += `<text x="${x}" y="${y}">${ev ? k * 20 : k}</text>`; }
     $('#ticks').innerHTML = t;
-    $('#gears').innerHTML = ['R', 'N', 1, 2, 3, 4, 5, 6].map((g) => `<li data-g="${g}">${g}</li>`).join('');
+    $('#gears').innerHTML = (ev ? ['R', 'D'] : ['R', 'N', 1, 2, 3, 4, 5, 6]).map((g) => `<li data-g="${g}">${g}</li>`).join('');
     this.gearEls = $$('#gears li');
     this.el = Object.fromEntries(['gear', 'speed', 'lapTime', 'lapNo', 'lapInfo', 'gearHint', 'section', 'toast', 'count', 'telemetry', 'camName'].map((k) => [k, $(`#${k}`)]));
-    this.dial = $('.dial');
+    this.dial = $('.dial'); this.dial.classList.toggle('ev', ev); this.cache = {};
   }
 
   text(k, v) { if (this.cache[k] !== v) { this.cache[k] = v; this.el[k].textContent = v; } }
@@ -156,13 +181,14 @@ export class UI {
     this.text('gear', g);
     if (this.cache.g !== g) { this.cache.g = g; this.gearEls.forEach((e) => e.classList.toggle('on', e.dataset.g === g)); }
     this.text('speed', String(Math.round(car.kmh)));
-    this.tach.style.strokeDasharray = `${(this.tachLen * clamp(car.rpm / CAR.maxRpm, 0, 1)).toFixed(1)} 999`;
-    this.dial.classList.toggle('shift', car.rpm > CAR.redline - 250 && car.gear !== 0);
+    this.tach.style.strokeDasharray = `${(this.tachLen * clamp(car.P.electric ? Math.abs(car.powerK || 0) : car.rpm / car.P.maxRpm, 0, 1)).toFixed(1)} 999`;
+    this.dial.classList.toggle('regen', !!car.P.electric && car.powerK < -0.02);
+    this.dial.classList.toggle('shift', !car.P.electric && car.rpm > car.P.redline - 250 && car.gear !== 0);
     this.text('lapTime', formatTime(race.time));
     this.text('lapNo', `Круг ${race.lap}`);
     this.text('lapInfo', [race.last && `Прошлый ${formatTime(race.last, 2)}`, race.best && `Лучший ${formatTime(race.best.time, 2)}`].filter(Boolean).join('\n'));
-    this.text('gearHint', car.gear < 0 ? 'Задняя: W едет назад, S тормозит' : car.gear === 0 ? 'Нейтраль: ↑ включит 1, ↓ включит R'
-      : car.rpm > CAR.redline - 250 && car.gear < 6 && !race.auto ? '↑ следующая передача'
+    this.text('gearHint', car.gear < 0 ? `Задняя: W едет назад, S тормозит${car.P.electric ? ', ↑ — вперёд' : ''}` : car.P.electric ? '' : car.gear === 0 ? 'Нейтраль: ↑ включит 1, ↓ включит R'
+      : car.rpm > car.P.redline - 250 && car.gear < 6 && !race.auto ? '↑ следующая передача'
       : car.gear > 1 && car.rpm < 2300 && car.throttle > 0.5 && !race.auto ? '↓ понизьте передачу' : '');
   }
 
@@ -179,6 +205,15 @@ export class UI {
     if (on && lines) this.el.telemetry.textContent = lines;
   }
 
+  // ---------- Навигатор ----------
+  navHint(h, left) {
+    const on = !!h; if (this.cache.nav !== on) { this.cache.nav = on; $('#nav').classList.toggle('on', on); } if (!on) return;
+    if (this.cache.icon !== h.icon) { this.cache.icon = h.icon; $('#navIcon').innerHTML = `<path d="${NAV_ICON[h.icon]}"/>`; }
+    const t = h.dist > 0 ? `${h.text} через ${meters(h.dist)}` : h.text; if (this.cache.navT !== t) { this.cache.navT = t; $('#navText').textContent = h.icon === 'flag' ? h.text : t; }
+    const l = `До точки ${meters(left)}`; if (this.cache.navL !== l) { this.cache.navL = l; $('#navLeft').textContent = l; }
+  }
+  mapInfo(nav, note) { $('#mapInfo').textContent = nav.path ? `Маршрут построен: ${meters(nav.left)}.${note ? ` ${note}` : ''}` : 'Нажмите на карту, куда хотите приехать.'; $('#mapClear').disabled = !nav.path; $('#mapGo').textContent = nav.path ? 'Поехали' : 'Закрыть карту'; }
+
   // ---------- Мини-карта ----------
   // Окрестности машины, курс всегда вверх: улицы, эстакада, маршрут и следующая отметка
   initMap(route) {
@@ -188,14 +223,19 @@ export class UI {
     for (let i = 0; i < route.n; i += 2) path.lineTo(...this.map.px(route.x[i], route.z[i]));
     path.closePath();
   }
-  drawMap(car, next) {
+  drawMap(car, next, nav) {
     const { ctx, W, H, im, k, route, px, path } = this.map, z = W / 440 / k * 1.0, cx = W / 2, cy = H * 0.62;
     const a = -Math.PI / 2 - Math.atan2(Math.cos(car.yaw), Math.sin(car.yaw)), [x, y] = px(car.x, car.z);
     ctx.save(); ctx.clearRect(0, 0, W, H); ctx.beginPath(); ctx.roundRect(0, 0, W, H, 14); ctx.clip(); ctx.fillStyle = '#0d0a18'; ctx.fillRect(0, 0, W, H);
     ctx.save(); ctx.translate(cx, cy); ctx.rotate(a); ctx.scale(z, z); ctx.translate(-x, -y); ctx.drawImage(im, 0, 0);
-    ctx.lineJoin = 'round'; ctx.strokeStyle = '#ffc21a'; ctx.lineWidth = 5 / z; ctx.stroke(path); ctx.restore();
+    ctx.lineJoin = 'round';
+    if (nav.path) {
+      ctx.beginPath(); ctx.lineTo(x, y); for (const p of nav.path) if (p.s > nav.at) ctx.lineTo(...px(p.x, p.z));
+      ctx.strokeStyle = '#06130d'; ctx.lineWidth = 13 / z; ctx.stroke(); ctx.strokeStyle = '#35e08a'; ctx.lineWidth = 8 / z; ctx.stroke();
+    } else { ctx.strokeStyle = '#ffc21a'; ctx.lineWidth = 5 / z; ctx.stroke(path); }
+    ctx.restore();
     // Отметка: на карте или стрелкой у края
-    const i = route.checkpoints[next], [gx, gy] = px(route.x[i], route.z[i]), c = Math.cos(a) * z, s = Math.sin(a) * z;
+    const i = route.checkpoints[next], [gx, gy] = nav.path ? px(nav.dest.x, nav.dest.z) : px(route.x[i], route.z[i]), c = Math.cos(a) * z, s = Math.sin(a) * z;
     let mx = (gx - x) * c - (gy - y) * s, my = (gx - x) * s + (gy - y) * c; const f = Math.min(1, (mx < 0 ? cx - 14 : W - cx - 14) / (Math.abs(mx) || 1), (my < 0 ? cy - 14 : H - cy - 14) / (Math.abs(my) || 1)); mx *= f; my *= f;
     ctx.beginPath(); ctx.arc(cx + mx, cy + my, f < 1 ? 8 : 10, 0, 7); ctx.fillStyle = '#e23a2c'; ctx.fill(); ctx.lineWidth = 3; ctx.strokeStyle = '#f2f1ec'; ctx.stroke();
     ctx.translate(cx, cy); ctx.beginPath(); ctx.moveTo(0, -17); ctx.lineTo(11, 12); ctx.lineTo(0, 6); ctx.lineTo(-11, 12); ctx.closePath();

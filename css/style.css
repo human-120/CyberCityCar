@@ -33,7 +33,7 @@ body:not([data-screen="loading"]) #loading { display: none; }
 .screen { position: fixed; inset: 0; display: none; pointer-events: none; }
 .screen > * { pointer-events: auto; }
 [data-screen="menu"] #screen-menu, [data-screen="settings"] #screen-settings,
-[data-screen="garage"] #screen-garage, [data-screen="pause"] #screen-pause { display: block; }
+[data-screen="garage"] #screen-garage, [data-screen="map"] #screen-map, [data-screen="pause"] #screen-pause { display: block; }
 #screen-menu::before, #screen-pause::before {
   content: ""; position: absolute; inset: 0; pointer-events: none;
   background: linear-gradient(90deg, rgba(20, 24, 28, .82), rgba(20, 24, 28, .5) 34%, rgba(20, 24, 28, 0) 62%), linear-gradient(0deg, rgba(20, 24, 28, .6), rgba(20, 24, 28, 0) 26%);
@@ -99,6 +99,23 @@ input[type="range"]::-moz-range-thumb { width: 12px; height: 22px; border: 0; bo
 .plain:hover { background: rgba(242, 241, 236, .1); }
 .hint { position: absolute; right: var(--gut); bottom: 26px; color: var(--ink); background: rgba(242, 241, 236, .8); padding: 5px 12px; border-radius: 4px; font-size: 15px; pointer-events: none; }
 
+/* ---------- Карта ---------- */
+#bigmap { position: absolute; inset: 0; width: 100%; height: 100%; cursor: crosshair; touch-action: none; }
+.mapPanel { position: absolute; left: 0; top: 0; bottom: 0; width: 300px; padding: 30px 24px 24px var(--gut); display: flex; flex-direction: column; align-items: stretch; gap: 14px; background: rgba(20, 24, 28, .93); }
+.mapPanel header { display: flex; align-items: baseline; justify-content: space-between; }
+.mapPanel h2 { font: italic 800 54px/.9 var(--cond); }
+#mapInfo { min-height: 66px; color: #d6dbdb; }
+.go { padding: 10px 16px; border-radius: 5px; background: var(--red); font: 700 24px var(--cond); }
+.go:hover { background: #f04b3d; }
+.plain:disabled { opacity: .35; cursor: default; }
+.legend { list-style: none; padding: 0; margin-top: auto; display: grid; gap: 9px; font-size: 15px; }
+.legend li { display: flex; align-items: center; gap: 11px; }
+.legend i { width: 26px; height: 16px; border-radius: 3px; flex: none; } .legend .ln { height: 4px; background: var(--yellow); }
+.zoom { position: absolute; right: 24px; bottom: 24px; display: grid; gap: 8px; }
+.zoom button { width: 52px; height: 48px; border-radius: 7px; background: rgba(20, 24, 28, .93); font: 700 28px/1 var(--cond); } .zoom .me { font-size: 17px; }
+.zoom button:hover { background: #2a3037; }
+.wide { grid-column: 1 / -1; }
+
 /* ---------- HUD ---------- */
 #hud { position: fixed; inset: 0; display: none; pointer-events: none; text-shadow: 0 1px 5px rgba(10, 13, 16, .6); }
 [data-screen="race"] #hud { display: block; }
@@ -116,7 +133,15 @@ input[type="range"]::-moz-range-thumb { width: 12px; height: 22px; border: 0; bo
 #toast { display: table; margin: 12px auto 0; padding: 5px 16px; font-size: 24px; background: var(--ink-soft); border-radius: 5px; text-shadow: none; }
 #toast[data-kind="good"] { color: var(--green); } #toast[data-kind="bad"] { color: #ff8a7d; }
 #count { font: italic 800 clamp(120px, 22vh, 220px)/.9 var(--cond); transition: none; }
-#map { position: absolute; left: 22px; bottom: 20px; width: 210px; height: 163px; }
+#mapBtn { position: absolute; left: 22px; bottom: 20px; width: 210px; height: 163px; padding: 0; pointer-events: auto; border-radius: 9px; }
+#mapBtn:hover { box-shadow: 0 0 0 2px var(--paper); }
+#map { width: 100%; height: 100%; display: block; }
+#mapBtn span { position: absolute; right: 7px; top: 7px; display: flex; align-items: center; gap: 6px; padding: 3px 4px 3px 8px; border-radius: 4px; background: var(--ink-soft); font: 700 16px/1 var(--cond); text-shadow: none; }
+#mapBtn kbd { font-size: 13px; min-width: 20px; padding: 3px 5px; }
+#nav { position: absolute; left: 22px; bottom: 193px; min-width: 210px; display: none; align-items: center; gap: 10px; padding: 7px 14px 7px 9px; border-radius: 7px; background: var(--ink-soft); text-shadow: none; }
+#nav.on { display: flex; }
+#nav svg { width: 40px; height: 40px; flex: none; fill: none; stroke: #35e08a; stroke-width: 5; stroke-linecap: round; stroke-linejoin: round; }
+#nav b { display: block; font: 700 22px/1.05 var(--cond); } #nav span { color: #d6dbdb; font-size: 14.5px; }
 .cluster { position: absolute; right: 22px; bottom: 18px; display: grid; grid-template-columns: auto auto; align-items: center; column-gap: 12px; }
 #gears { list-style: none; padding: 0; display: flex; flex-direction: column-reverse; gap: 2px; font: 700 20px/1 var(--cond); }
 #gears li { width: 30px; padding: 3px 0; text-align: center; border-radius: 3px; color: rgba(242, 241, 236, .62); }
@@ -128,6 +153,7 @@ input[type="range"]::-moz-range-thumb { width: 12px; height: 22px; border: 0; bo
 .dial path { fill: none; stroke-width: 11; }
 #tachBg { stroke: rgba(242, 241, 236, .2); } #tachRed { stroke: rgba(226, 58, 44, .65); } #tachFg { stroke: var(--paper); }
 .shift #tachFg { stroke: var(--red); }
+.ev #tachFg { stroke: #46d7ff; } .ev.regen #tachFg { stroke: var(--green); }
 #ticks text { fill: var(--paper); font: 700 15px var(--cond); text-anchor: middle; dominant-baseline: central; }
 .gear { position: absolute; left: 0; right: 0; top: 50px; text-align: center; font: italic 800 92px/.85 var(--cond); }
 .shift .gear { color: #ff6355; }
@@ -145,10 +171,11 @@ input[type="range"]::-moz-range-thumb { width: 12px; height: 22px; border: 0; bo
   #touch button { min-width: 62px; height: 56px; padding: 0 8px; border-radius: 7px; background: rgba(20, 24, 28, .62); font: 700 19px var(--cond); }
   #touch button.down { background: var(--paper); color: var(--ink); }
   .cluster { bottom: 150px; right: 12px; } #gearHint { display: none; }
-  #map { bottom: auto; top: 118px; left: 14px; width: 130px; height: 101px; }
+  #mapBtn { bottom: auto; top: 118px; left: 14px; width: 130px; height: 101px; } #mapBtn span { display: none; }
+  #nav { bottom: auto; top: 226px; left: 14px; min-width: 0; } #nav svg { width: 28px; height: 28px; } #nav b { font-size: 18px; }
   .hudButtons kbd, .keys { display: none; }
   .dial { width: 150px; height: 150px; } .gear { font-size: 62px; top: 35px; } .speed { bottom: 18px; } .speed b { font-size: 30px; }
-  #gears { font-size: 15px; gap: 0; background: rgba(20, 24, 28, .5); border-radius: 4px; } #telemetry { top: 230px; }
+  #gears { font-size: 15px; gap: 0; background: rgba(20, 24, 28, .5); border-radius: 4px; } #telemetry { top: 290px; }
 }
 @media (max-width: 760px) {
   .panel { top: auto; right: 0; width: 100%; height: 56vh; padding: 20px 0 0 20px; }
@@ -159,6 +186,8 @@ input[type="range"]::-moz-range-thumb { width: 12px; height: 22px; border: 0; bo
   #screen-menu::before { background: linear-gradient(0deg, rgba(20, 24, 28, .88) 34%, rgba(20, 24, 28, 0) 78%); }
   #lapTime { font-size: 40px; } .timing { left: 16px; top: 14px; font-size: 18px; } .hudButtons { right: 12px; top: 12px; }
   .center { top: 30%; }
+  .mapPanel { top: auto; right: 0; width: 100%; padding: 14px 18px 16px; gap: 9px; } .mapPanel h2 { font-size: 32px; } #mapInfo { min-height: 0; }
+  .legend { grid-template-columns: 1fr 1fr; gap: 5px 12px; font-size: 13.5px; margin-top: 2px; } .zoom { bottom: auto; top: 14px; right: 14px; }
 }
 @media (max-height: 560px) {
   .logo { font-size: 64px; } .menu { margin-top: 10px; } .menu button { font-size: 30px; padding-block: 2px; } .keys { bottom: 10px; font-size: 13px; gap: 4px 14px; }

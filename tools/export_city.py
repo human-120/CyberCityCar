@@ -84,7 +84,7 @@ objs = [o for o in bpy.context.scene.objects if o.type == 'MESH' and not o.hide_
 use = defaultdict(list)
 for o in objs: use[(o.data.name, tuple(s.material.name if s.material else '' for s in o.material_slots)) if not o.modifiers else o.name].append(o)
 
-groups = defaultdict(list); PROPS = []; SEGS = []; DRIVE = []; GLOW = []
+groups = defaultdict(list); PROPS = []; SEGS = []; DRIVE = []; GLOW = []; ROOFS = []
 MEAN = {}
 
 def segments(pts2, zlo, zhi, n):
@@ -105,6 +105,7 @@ def add_static(o, g):
         if cls in ('road', 'tile'):
             q = sel & (N[:, 2] > .7) & (cen[:, 2] < 12) & (cen[:, 2] > -.5)
             for t in P[q]: DRIVE.append((0 if cls == 'road' else 1, *t.ravel()))
+        if o.get('kind') == 'building' and cls != 'holo': ROOFS.extend(P[sel & (np.abs(N[:, 2]) > .5) & (cen[:, 2] > 3) & ~far])
         # светящиеся поверхности у земли добавим в карту света
         e = None
         if cls == 'solid' and rgba[3] > 40: e = np.array([(v / 255) ** 2 for v in rgba[:3]]) * rgba[3] / 255 * 16
@@ -203,22 +204,40 @@ def save_img(name, a, fmt='JPEG', q=90):
     im.filepath_raw = os.path.join(OUT, name); im.file_format = fmt; im.save(quality=q) if fmt == 'JPEG' else im.save(); bpy.data.images.remove(im)
 for nm, n, z in (('light0.png', 2048, 0.0), ('light1.png', 1024, 10.0)): save_img(nm, np.sqrt(np.minimum(bake(n, z), LM_MAX) / LM_MAX), 'PNG')
 
-# ---------- Мини-карта: тротуары, вода, эстакада ----------
-n = 1024; px = 2 * HALF / n; mp = np.zeros((n, n, 3), np.float32) + (.075, .055, .13)
-def raster(tri, col):
+# ---------- Карта: река, дороги, кварталы, здания, эстакада ----------
+# map.png — рисунок для мини-карты и большой карты, mapclass.png — что где находится (для навигатора)
+n = 4096; px = 2 * HALF / n; cls_map = np.zeros((n, n), np.uint8)          # 0 — за городом
+ROAD, WALK, WATER, HOUSE, HIGH = 1, 2, 3, 4, 5
+def raster(tri, v):
     x = (tri[:, 0] + HALF) / px - .5; y = (tri[:, 1] + HALF) / px - .5
     i0, i1, j0, j1 = max(0, int(x.min())), min(n, int(x.max()) + 2), max(0, int(y.min())), min(n, int(y.max()) + 2)
     if i1 <= i0 or j1 <= j0: return
     X, Y = np.meshgrid(np.arange(i0, i1), np.arange(j0, j1)); e = [(x[b] - x[a]) * (Y - y[a]) - (y[b] - y[a]) * (X - x[a]) for a, b in ((0, 1), (1, 2), (2, 0))]
-    m = ((e[0] >= 0) & (e[1] >= 0) & (e[2] >= 0)) | ((e[0] <= 0) & (e[1] <= 0) & (e[2] <= 0)); mp[j0:j1, i0:i1][m] = col
+    m = ((e[0] >= 0) & (e[1] >= 0) & (e[2] >= 0)) | ((e[0] <= 0) & (e[1] <= 0) & (e[2] <= 0)); cls_map[j0:j1, i0:i1][m] = v
+def tris_of(cls):
+    for (c, _), L in groups.items():
+        if c == cls:
+            for pos, _, _, idx in L: yield from pos[idx]
 D = [(d[0], np.array(d[1:]).reshape(3, 3)) for d in DRIVE]
+for t in tris_of('water'): raster(t, WATER)
 for k, t in D:
-    if k == 0 and t[:, 2].max() < 1: raster(t, (.36, .33, .46))
+    if k == 0 and t[:, 2].max() < 1: raster(t, ROAD)
 for k, t in D:
-    if k == 1 and t[:, 2].max() < 1: raster(t, (.12, .09, .20))
+    if k == 1 and t[:, 2].max() < 1: raster(t, WALK)
 for k, t in D:
-    if t[:, 2].max() >= 1: raster(t, (.12, .50, .62))
-save_img('map.png', mp, 'PNG')
+    if k == 0 and .1 < t[:, 2].min() < 1: raster(t, ROAD)                     # площадки поверх тротуара
+for t in tris_of('water'):
+    if t[:, 2].min() > 0: raster(t, WATER)                                    # бассейны на площади
+for t in ROOFS: raster(t, HOUSE)
+for k, t in D:
+    if t[:, 2].max() >= 1: raster(t, HIGH)
+house = cls_map == HOUSE; core = house.copy()
+for ax in (0, 1):
+    for s in (-3, 3): core &= np.roll(house, s, ax)
+pal = np.array([(.040, .030, .070), (.50, .47, .60), (.105, .080, .175), (.09, .38, .86), (.235, .190, .375), (.10, .72, .74)], np.float32)
+mp = pal[cls_map]; mp[house & ~core] = (.46, .38, .68)
+save_img('map.png', mp.reshape(n // 2, 2, n // 2, 2, 3).mean((1, 3)), 'PNG')
+save_img('mapclass.png', np.repeat(cls_map[2::5, 2::5][:819, :819, None] / 5, 3, 2), 'PNG')
 
 # ---------- Текстуры из самого .blend ----------
 def tex(name, size=None, fmt='jpg'):

@@ -93,9 +93,9 @@ export class Night {
   }
 
   update(cam, car, dt) {
-    this.dome.position.copy(cam.position);
+    this.dome.position.copy(cam.position); this.dome.scale.setScalar((cam.far * 0.92) / 2300);
     const V = car.view, U = this.city.u, s = Math.sin(V.yaw), c = Math.cos(V.yaw);
-    U.headDir.value.set(s, 0, c); U.headPos.value.set(V.pos.x + s * 2, V.pos.y + 0.62, V.pos.z + c * 2);
+    U.headDir.value.set(s, 0, c); const nose = car.P.halfLength - 0.25; U.headPos.value.set(V.pos.x + s * nose, V.pos.y + 0.62, V.pos.z + c * nose);
     this.city.lightAt(V.pos.x, V.pos.y, V.pos.z, this.col); for (const k of ['r', 'g', 'b']) this.cur[k] = damp(this.cur[k], this.col[k], 7, dt);
     const m = Math.max(this.cur.r, this.cur.g, this.cur.b, 0.05); this.key.color.setRGB(this.cur.r / m, this.cur.g / m, this.cur.b / m); this.key.intensity = Math.min(3.2, 0.35 + m * 1.6);
     this.level = this.level === undefined ? m : damp(this.level, m, 7, dt);

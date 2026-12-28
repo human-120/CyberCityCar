@@ -42,6 +42,7 @@
       <div><dt><kbd>Пробел</kbd></dt><dd>ручник</dd></div>
       <div><dt><kbd>↑</kbd><kbd>↓</kbd></dt><dd>передачи</dd></div>
       <div><dt><kbd>C</kbd></dt><dd>камера</dd></div>
+      <div><dt><kbd>M</kbd></dt><dd>карта</dd></div>
       <div><dt><kbd>R</kbd></dt><dd>вернуть на дорогу</dd></div>
       <div><dt><kbd>Esc</kbd></dt><dd>пауза</dd></div>
     </dl>
@@ -63,6 +64,7 @@
           </div>
           <small id="qualityNote"></small>
         </fieldset>
+        <label class="row range"><span>Дальность прорисовки</span><output></output><input type="range" min="300" max="2500" step="100" data-set="drawDistance" data-fmt="dist"><small class="wide">Меньше — гуще дымка и легче слабому компьютеру, больше — видно весь город.</small></label>
         <label class="row range"><span>Чувствительность руля</span><output></output><input type="range" min="0.5" max="1.6" step="0.05" data-set="sensitivity" data-fmt="pct"></label>
         <label class="row switch"><span>Автоматическая коробка<small>Переключает 1–6 сама. R и N — всегда вручную.</small></span><input type="checkbox" data-set="autoGear"></label>
         <label class="row switch"><span>FPS и телеметрия</span><input type="checkbox" data-set="telemetry"></label>
@@ -75,6 +77,10 @@
     <div class="side panel">
       <header><h2>Гараж</h2><button class="back" data-act="back">Назад</button></header>
       <div class="scroll">
+        <fieldset class="row seg"><legend>Машина</legend>
+          <div id="cars"></div>
+          <small id="carNote"></small>
+        </fieldset>
         <fieldset class="row"><legend>Цвет кузова</legend>
           <div class="swatches" id="paints"></div>
           <label class="custom"><input type="color" data-car="color"><span>Свой цвет</span></label>
@@ -113,6 +119,23 @@
     </div>
   </section>
 
+  <!-- Карта -->
+  <section class="screen" id="screen-map" aria-label="Карта города">
+    <canvas id="bigmap" aria-label="Карта города: нажмите, чтобы поставить точку"></canvas>
+    <div class="mapPanel">
+      <header><h2>Карта</h2><button class="back" data-act="resume">Закрыть</button></header>
+      <p id="mapInfo" aria-live="polite"></p>
+      <button class="go" id="mapGo" data-act="resume">Поехали</button>
+      <button class="plain" id="mapClear" data-act="mapClear">Убрать точку</button>
+      <ul class="legend">
+        <li><i style="background:#81799c"></i>Дорога</li><li><i style="background:#1cbac0"></i>Эстакада</li>
+        <li><i style="background:#1762dc"></i>Река</li><li><i style="background:#3d3160;box-shadow:inset 0 0 0 2px #7661ad"></i>Здание</li>
+        <li><i style="background:#1b142d;box-shadow:inset 0 0 0 1px #4a3f66"></i>Тротуар, площадь</li><li><i class="ln"></i>Кольцевой маршрут</li>
+      </ul>
+    </div>
+    <div class="zoom"><button data-act="mapIn" aria-label="Приблизить">+</button><button data-act="mapOut" aria-label="Отдалить">−</button><button data-act="mapMe" class="me">Где я</button></div>
+  </section>
+
   <!-- HUD -->
   <div id="hud" aria-live="off">
     <div class="timing">
@@ -129,7 +152,8 @@
       <p id="toast"></p>
       <p id="count"></p>
     </div>
-    <canvas id="map" width="360" height="280"></canvas>
+    <div id="nav"><svg id="navIcon" viewBox="0 0 48 48" aria-hidden="true"></svg><p><b id="navText"></b><span id="navLeft"></span></p></div>
+    <button id="mapBtn" data-act="map" title="Открыть карту (M)" aria-label="Открыть карту"><canvas id="map" width="360" height="280"></canvas><span>Карта<kbd>M</kbd></span></button>
     <div class="cluster">
       <ol id="gears" aria-label="Передачи"></ol>
       <div class="dial">

@@ -18,7 +18,7 @@ export async function loadCity(onProgress) {
   }
   const bin = new Uint8Array(got); let o = 0;
   for (const p of parts) { bin.set(p, o); o += p.length; }
-  const names = ['light0.png', 'light1.png', 'map.png', 'shops_emit.jpg', 'shops_base.jpg', 'asphalt_base.jpg', 'asphalt_orm.jpg', 'tiles_base.jpg', 'tiles_orm.jpg', 'water_nrm.jpg',
+  const names = ['light0.png', 'light1.png', 'map.png', 'mapclass.png', 'shops_emit.jpg', 'shops_base.jpg', 'asphalt_base.jpg', 'asphalt_orm.jpg', 'tiles_base.jpg', 'tiles_orm.jpg', 'water_nrm.jpg',
     'signs_v.jpg', 'signs_h.jpg', 'ads_l.jpg', 'ads_p.jpg', ...[0, 1, 2, 3, 4, 5].flatMap((i) => [`win${i}_emit.jpg`, `win${i}_base.jpg`])];
   const img = {}; let n = 0;
   await Promise.all(names.map(async (f) => {
@@ -96,6 +96,7 @@ const FRAG = {
   solid: `void main(){ float alpha = 1.0; vec3 b = vTint.rgb * vTint.rgb; float g = vTint.a * 16.0; vec3 c;
     if (g > 0.5) c = b * g * neonK; else {
       vec3 n = normalize(cross(dFdx(vP), dFdy(vP))), v = normalize(cameraPosition - vP); if (dot(n, v) < 0.0) n = -n;
+      if (n.y > 0.9 && vP.y > -0.03 && vP.y < -0.004) discard;      // бетон мостов прямо под асфальтом
       vec3 L = baked(vP) * (0.45 + 0.55 * max(n.y, 0.0) + 0.12 * n.x) + ambient * (0.7 + 0.3 * n.y) + heads(vP) * abs(dot(n, headDir));
       c = b * L + fogCol * 0.35 * pow(1.0 - max(dot(n, v), 0.0), 4.0);
     }`,
@@ -130,7 +131,7 @@ const PO = { road: [2, 6], tile: [2, 6], win: [1, 3], shop: [1, 3], sign: [-1, -
 export class City {
   constructor(scene, data) {
     const { man, bin, img } = data, f32 = (o, n) => new Float32Array(bin, o, n);
-    this.man = man; this.map = img.map; this.half = man.half; this.scene = scene;
+    this.man = man; this.map = img.map; this.classImage = img.mapclass; this.view = 2200; this.half = man.half; this.scene = scene;
     const black = new THREE.DataTexture(new Uint8Array([0, 0, 0, 255]), 1, 1); black.needsUpdate = true;
     this.black = black;
     this.u = {
@@ -274,6 +275,8 @@ export class City {
     return out.setRGB(d[o] ** 2 * k, d[o + 1] ** 2 * k, d[o + 2] ** 2 * k);
   }
 
+  // Дальность прорисовки: дальше неё всё растворяется в дымке и не рисуется
+  setView(d) { this.view = d; this.u.fogDen.value = 2.02 / d; this.dirty = true; }
   setQuality(q) { this.propScale = q.props; this.dirty = true; this.u.neonK.value = q.bloom ? 1 : 0.3; }
 
   // Мелочи рисуем только вблизи; аэрокары и поезда едут
@@ -290,7 +293,7 @@ export class City {
         }
         p.mesh.instanceMatrix.needsUpdate = true;
       } else if (this.dirty || (tick + k) % 12 === 0) {
-        const far = (p.far * this.propScale) ** 2; let n = 0;
+        const far = Math.min(p.far * this.propScale, this.view) ** 2; let n = 0;
         for (let i = 0; i < p.n; i++) {
           const o = i * 16; if ((p.src[o + 12] - cx) ** 2 + (p.src[o + 13] - cy) ** 2 > far) continue;
           for (let q = 0; q < 16; q++) a[n * 16 + q] = p.src[o + q];

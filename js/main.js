@@ -9,6 +9,8 @@ import { Car } from './car.js';
 import { CameraRig } from './camera.js';
 import { Particles } from './particles.js';
 import { GameAudio } from './audio.js';
+import { Nav } from './nav.js';
+import { MapView } from './mapView.js';
 import { UI, loadStore, saveStore, formatTime } from './ui.js';
 
 const H = 1 / 120;                     // шаг физики
@@ -27,7 +29,10 @@ class Game {
     this.city = new City(this.scene, data);
     this.track = new Route(this.scene, this.city);
     this.night = new Night(this.scene, this.renderer, this.city);
-    this.car = new Car(this.scene, this.track, this.night.envMap, this.store.garage);
+    this.car = new Car(this.scene, this.track, this.night.envMap, this.store.car, this.store.garage);
+    this.nav = new Nav(this.scene, this.city);
+    this.mapView = new MapView(document.getElementById('bigmap'), this.city, this.track, this.nav);
+    this.mapView.onPick = (x, z) => { const note = this.nav.set(x, z, this.car); this.ui.mapInfo(this.nav, note); this.audio.beep(720, 0.08, 0.1); };
     this.car.place(GRID);
     this.particles = new Particles(this.scene);
     this.rig = new CameraRig(this.track);
@@ -41,7 +46,8 @@ class Game {
 
     this.ui = new UI(this.store, {
       action: (a) => this.action(a),
-      settings: (k) => { if (k === 'quality') this.applyQuality(); this.audio.setVolumes(this.store.settings); if (k === 'telemetry') this.ui.telemetry(this.store.settings.telemetry); },
+      car: (id) => { const c = this.car, at = [c.x, c.y, c.z, c.yaw]; c.use(id); c.applyGarage(this.store.garage); c.placeAt(...at); this.race.best = this.store.best; },
+      settings: (k) => { if (k === 'drawDistance') this.applyView(); if (k === 'quality') this.applyQuality(); this.audio.setVolumes(this.store.settings); if (k === 'telemetry') this.ui.telemetry(this.store.settings.telemetry); },
       garage: (k) => { this.car.applyGarage(this.store.garage); if (['clearance', 'stiffness', 'damping'].includes(k)) this.car.poke(); },
     });
     this.ui.initMap(this.track);
@@ -49,7 +55,7 @@ class Game {
     this.ui.telemetry(this.store.settings.telemetry);
     this.rig.onCut = () => { if (this.state !== 'menu') return; this.ui.fade(true); setTimeout(() => this.ui.fade(false), 520); };
 
-    this.applyQuality();
+    this.applyQuality(); this.applyView();
     this.bind();
     this.setState('menu');
     this.last = performance.now();
@@ -63,6 +69,7 @@ class Game {
     this.night.setQuality(q); this.city.setQuality(q); this.particles.setQuality(q);
     this.resize();
   }
+  applyView() { const d = this.store.settings.drawDistance; this.city.setView(d); this.rig.setView(d); }
   resize() {
     const w = window.innerWidth || 1, h = window.innerHeight || 1;
     this.renderer.setSize(w, h, false);
@@ -82,7 +89,8 @@ class Game {
         if (used.has(e.code)) e.preventDefault();
         if (!e.repeat) this.press(e.code);
       } else {
-        if (e.code === 'Escape' || (e.code === 'KeyP' && this.state === 'pause')) { e.preventDefault(); this.action(this.state === 'pause' ? 'resume' : 'back'); }
+        if (this.state === 'map' && ['Escape', 'KeyM', 'Enter'].includes(e.code)) { e.preventDefault(); if (e.code !== 'Enter' || e.target === document.body) this.action('resume'); }
+        else if (e.code === 'Escape' || (e.code === 'KeyP' && this.state === 'pause')) { e.preventDefault(); this.action(this.state === 'pause' ? 'resume' : 'back'); }
         else if (this.ui.menuKey(e.code)) e.preventDefault();
       }
     });
@@ -114,6 +122,7 @@ class Game {
     else if (code === 'ArrowDown') this.car.shift(-1);
     else if (code === 'KeyC') this.action('camera');
     else if (code === 'KeyR') this.recover();
+    else if (code === 'KeyM') this.action('map');
     else if (code === 'Escape' || code === 'KeyP') this.action('pause');
   }
 
@@ -136,7 +145,12 @@ class Game {
     else if (a === 'back') { if (this.state === 'settings') this.setState(this.back); else if (this.state === 'garage') this.setState('menu'); }
     else if (a === 'pause') { if (this.state === 'race') this.setState('pause'); }
     else if (a === 'resume') this.setState('race');
-    else if (a === 'quit') { this.car.place(GRID); this.particles.clear(); this.resetRace(); this.setState('menu'); }
+    else if (a === 'quit') { this.nav.clear(); this.car.place(GRID); this.particles.clear(); this.resetRace(); this.setState('menu'); }
+    else if (a === 'map') { if (this.state === 'race' || this.state === 'pause') { this.setState('map'); this.mapView.center(this.car.x, this.car.z); this.ui.mapInfo(this.nav); } }
+    else if (a === 'mapClear') { this.nav.clear(); this.ui.mapInfo(this.nav); }
+    else if (a === 'mapIn') this.mapView.step(1.5);
+    else if (a === 'mapOut') this.mapView.step(1 / 1.5);
+    else if (a === 'mapMe') this.mapView.center(this.car.x, this.car.z, Math.max(2.6, this.mapView.zoom));
     else if (a === 'camera') this.showCam(this.rig.toggle());
     else if (a === 'resetGarage') this.ui.resetGarage();
   }
@@ -162,7 +176,7 @@ class Game {
 
   startRace() {
     this.resetRace();
-    this.car.place(GRID); this.car.safe = [];
+    this.car.place(GRID); this.car.safe = []; if (this.nav.dest) this.nav.reroute(this.car);
     this.particles.clear(); this.ui.clearFlashes();
     Object.assign(this.input, { throttle: 0, brake: 0, steer: 0, hold: true });
     this.rig.snap = true;
@@ -174,7 +188,7 @@ class Game {
   recover() {
     if (!this.race.running) return;
     this.car.recover(); this.gateA = null;
-    this.rig.snap = true; this.stuckT = 0;
+    this.rig.snap = true; this.stuckT = 0; if (this.nav.path) this.nav.reroute(this.car);
     this.particles.last = [null, null, null, null];
     this.ui.flash('toast', 'Машина на дороге', 1300);
   }
@@ -196,6 +210,7 @@ class Game {
       }
       return;
     }
+    if (this.nav.update(car, dt, r.time)) { this.ui.flash('toast', 'Вы на месте', 3500, 'good'); this.audio.beep(990, 0.35, 0.16); }
     r.time += dt; r.auto = this.input.autoGear;
 
     // Отметки проходятся строго по порядку — срезать круг нельзя
@@ -219,10 +234,10 @@ class Game {
     if ((this.near = (this.near || 0) + 1) % 12 === 0) {
       car.hint = T.nearest(car.x, car.z, T.dist > 45 || this.near % 120 === 0 ? -1 : car.hint, car.y); this.onRoute = T.dist < 14;
       const sec = T.sectionAt(car.hint);
-      if (this.onRoute && sec !== this.section) { this.section = sec; if (car.hint < T.n - 8) this.ui.flash('section', sec, 2400); }
+      if (this.onRoute && !this.nav.path && sec !== this.section) { this.section = sec; if (car.hint < T.n - 8) this.ui.flash('section', sec, 2400); }
     }
     const along = T.tx[car.hint] * Math.sin(car.yaw) + T.tz[car.hint] * Math.cos(car.yaw);
-    this.wrongT = this.onRoute && along < -0.6 && car.u > 6 ? this.wrongT + dt : Math.min(0, this.wrongT + dt);
+    this.wrongT = this.onRoute && !this.nav.path && along < -0.6 && car.u > 6 ? this.wrongT + dt : Math.min(0, this.wrongT + dt);
     if (this.wrongT > 2.5) { this.ui.flash('toast', 'Маршрут идёт в другую сторону', 1800); this.wrongT = -14; }
     this.stuckT = car.speed < 1 && car.throttle > 0.5 && car.gear !== 0 ? this.stuckT + dt : 0;
     if (this.stuckT > 2.2) { this.ui.flash('toast', 'Застряли? R вернёт на дорогу', 1800); this.stuckT = 0; }
@@ -263,17 +278,18 @@ class Game {
   }
 
   frame(now) {
+    if (this.state === 'map') this.mapView.draw(this.car, now / 1000);
     requestAnimationFrame((t) => this.frame(t));
     const raw = (now - this.last) / 1000; this.last = now;
     const dt = clamp(raw, 0, 0.1);
     this.fps += ((1 / Math.max(raw, 0.001)) - this.fps) * 0.05;
     this.update(dt);
     this.renderer.info.reset();
-    this.night.render(this.rig.cam, this.rig.cam.position.y > 9.5 && this.car.view.pos.y > 5 ? this.car.view.pos.y : 0);
+    if (this.state !== 'map') this.night.render(this.rig.cam, this.rig.cam.position.y > 9.5 && this.car.view.pos.y > 5 ? this.car.view.pos.y : 0);
   }
 
   update(dt) {
-    const paused = this.state === 'pause' || (this.state === 'settings' && this.back === 'pause');
+    const paused = this.state === 'pause' || this.state === 'map' || (this.state === 'settings' && this.back === 'pause');
     if (!paused) {
       this.acc += dt;
       while (this.acc >= H) { this.simulate(H); this.acc -= H; if (this.state === 'pause') break; }
@@ -288,10 +304,11 @@ class Game {
     this.night.update(this.rig.cam, this.car, dt); this.tick++;
     const lit = Math.min(0.42, 0.12 + this.night.level * 0.12); this.particles.mat.uniforms.lit.value.copy(this.night.key.color).lerp(WHITE, 0.55).multiplyScalar(lit);
     this.city.update(this.rig.cam.position, paused ? 0 : dt, this.tick); this.track.update(this.city.u.time.value);
-    this.track.group.visible = this.state === 'race' || this.state === 'pause' || this.state === 'settings';
+    this.track.group.visible = !this.nav.path && ['race', 'pause', 'settings'].includes(this.state);
     if (this.state === 'race') {
       this.ui.updateHud(this.car, this.race);
-      this.ui.drawMap(this.car, this.race.next);
+      this.ui.drawMap(this.car, this.race.next, this.nav);
+      if (this.tick % 6 === 0) this.ui.navHint(this.nav.path && this.nav.hint(this.car), this.nav.left);
       if (this.store.settings.telemetry && this.tick % 10 === 0) this.ui.telemetry(true, this.telemetryText());
     }
   }
@@ -299,7 +316,7 @@ class Game {
   telemetryText() {
     const c = this.car, i = this.renderer.info.render, f = (v, d = 2) => v.toFixed(d).padStart(7);
     const surf = { asphalt: 'асфальт', curb: 'тротуар' }[c.loc.surface];
-    return [`FPS     ${f(this.fps, 0)}`, `вызовы  ${f(i.calls, 0)}`, `треуг.  ${f(i.triangles / 1000, 0)}k`, `об/мин  ${f(c.rpm, 0)}`,
+    return [`FPS     ${f(this.fps, 0)}`, `вызовы  ${f(i.calls, 0)}`, `треуг.  ${f(i.triangles / 1000, 0)}k`, c.P.electric ? `мощн. % ${f((c.powerK || 0) * 100, 0)}` : `об/мин  ${f(c.rpm, 0)}`,
       `прод. g ${f(c.axF / 9.81)}`, `бок. g  ${f(c.ayF / 9.81)}`, `занос°  ${f((c.beta * 180) / Math.PI, 1)}`, `крен°   ${f((c.roll * 180) / Math.PI, 1)}`,
       `нагруз. ${f(c.load)}`, `покрытие ${surf}`].join('\n');
   }

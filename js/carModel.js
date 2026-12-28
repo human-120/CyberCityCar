@@ -47,10 +47,10 @@ function bodyPoint(z, s, off = 0) {
   return new THREE.Vector3(xs * cx + off * Math.cos(a), y + off * Math.sin(a), z);
 }
 
-const range = (a, b, n) => Array.from({ length: n + 1 }, (_, i) => a + ((b - a) * i) / n);
+export const range = (a, b, n) => Array.from({ length: n + 1 }, (_, i) => a + ((b - a) * i) / n);
 
 // Зеркальная сетка из функции point(z, s): левая и правая половины
-function loft(zs, ss, point, groupOf = null, mirror = true) {
+export function loft(zs, ss, point, groupOf = null, mirror = true) {
   const pos = [], groups = [[], []], cols = ss.length;
   const sides = mirror ? [1, -1] : [1];
   for (const side of sides) {
@@ -119,7 +119,7 @@ function cabinPoint(z, s, off = 0) {
   return new THREE.Vector3(wr * Math.pow(Math.max(0, Math.cos(a)), 0.72) + off * Math.cos(a), yr + (yt - yr) * Math.sin(a) + off * Math.sin(a), z);
 }
 
-const box = (w, h, d) => new THREE.BoxGeometry(w, h, d);
+export const box = (w, h, d) => new THREE.BoxGeometry(w, h, d);
 
 export function buildCarModel(envMap) {
   const paint = new THREE.MeshPhysicalMaterial({ color: 0xc4261d, metalness: 0.12, roughness: 0.34, clearcoat: 1, clearcoatRoughness: 0.05, envMap, envMapIntensity: 0.95 });
@@ -242,12 +242,7 @@ export function buildCarModel(envMap) {
   });
 
   // Пятно тени под машиной (работает и без теней)
-  const blob = new THREE.Mesh(new THREE.PlaneGeometry(2.9, 5.4), new THREE.MeshBasicMaterial({
-    map: canvasTexture(64, 128, (g, w, h) => {
-      g.filter = 'blur(7px)'; g.fillStyle = 'rgba(0,0,0,.85)'; g.fillRect(13, 14, w - 26, h - 28);
-    }), transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4,
-  }));
-  blob.rotation.x = -Math.PI / 2; blob.position.y = 0.03;
+  const blob = shadowBlob(2.9, 5.4);
   root.add(blob);
 
   // Колёса: 0 ЛП, 1 ПП, 2 ЛЗ, 3 ПЗ
@@ -263,20 +258,30 @@ export function buildCarModel(envMap) {
   };
 }
 
+export function shadowBlob(w, l) {
+  const blob = new THREE.Mesh(new THREE.PlaneGeometry(w, l), new THREE.MeshBasicMaterial({
+    map: canvasTexture(64, 128, (g, w, h) => {
+      g.filter = 'blur(7px)'; g.fillStyle = 'rgba(0,0,0,.85)'; g.fillRect(13, 14, w - 26, h - 28);
+    }), transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4,
+  }));
+  blob.rotation.x = -Math.PI / 2; blob.position.y = 0.03;
+  return blob;
+}
+
 function patchBox(w, h) { return new THREE.BoxGeometry(w, h, 0.03); }
 
-function plateTexture() {
+export function plateTexture(text = 'GR 2073') {
   return canvasTexture(256, 60, (g, w, h) => {
     g.fillStyle = '#f4f3ee'; g.fillRect(0, 0, w, h);
     g.fillStyle = '#1f4fa3'; g.fillRect(0, 0, 24, h);
     g.fillStyle = '#14181c'; g.font = '700 46px Arial, sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
-    g.fillText('GR 2073', w / 2 + 12, h / 2 + 3);
+    g.fillText(text, w / 2 + 12, h / 2 + 3);
   });
 }
 
-function buildWheel(i, mats) {
+export function buildWheel(i, mats, R = CAR.wheelRadius, r = 0.25) {
   const front = i < 2, left = i % 2 === 0;
-  const W = front ? 0.25 : 0.29, R = CAR.wheelRadius, r = 0.25;
+  const W = front ? 0.25 : 0.29, K = r / 0.25;
   const pivot = new THREE.Group();      // поворот руля и положение
   const camber = new THREE.Group();     // развал
   const flip = new THREE.Group();       // внешняя сторона колеса — всегда +X внутри этой группы
@@ -298,7 +303,7 @@ function buildWheel(i, mats) {
 
   // Тормозной диск и суппорт
   const discMat = new THREE.MeshStandardMaterial({ color: 0x8d9296, metalness: 0.9, roughness: 0.35, emissive: 0xff3a08, emissiveIntensity: 0, envMap: mats.metal.envMap });
-  const disc = new THREE.CylinderGeometry(0.185, 0.185, 0.028, 28); disc.rotateZ(Math.PI / 2);
+  const disc = new THREE.CylinderGeometry(0.185 * K, 0.185 * K, 0.028, 28); disc.rotateZ(Math.PI / 2);
   const dm = new THREE.Mesh(disc, discMat); dm.position.x = -0.02; spin.add(dm);
   const hat = new THREE.CylinderGeometry(0.075, 0.09, 0.07, 16); hat.rotateZ(Math.PI / 2);
   const hm = new THREE.Mesh(hat, mats.metal); hm.position.x = 0.015; spin.add(hm);
@@ -323,7 +328,7 @@ function buildWheel(i, mats) {
     return g;
   };
   const turbo = new THREE.Group();
-  const holes = new THREE.Shape(); holes.absarc(0, 0, r - 0.012, 0, Math.PI * 2);
+  const holes = new THREE.Shape(); holes.absarc(0, 0, 0.238, 0, Math.PI * 2);
   for (let k = 0; k < 9; k++) {
     const a = (k / 9) * Math.PI * 2, p = new THREE.Path();
     const pt = (rad, da) => [Math.cos(a + da) * rad, Math.sin(a + da) * rad];
@@ -332,6 +337,6 @@ function buildWheel(i, mats) {
   const tg = new THREE.ExtrudeGeometry(holes, { depth: 0.018, bevelEnabled: false, curveSegments: 32 }); tg.rotateY(Math.PI / 2);
   const tm = new THREE.Mesh(tg, mats.rimMat); tm.position.x = face - 0.012; turbo.add(tm);
   const styles = [spokes(5, 0.036, true), spokes(10, 0.026, false), turbo];
-  styles.forEach((s) => spin.add(s));
+  styles.forEach((s) => { s.scale.set(1, K, K); spin.add(s); });
   return { pivot, camber, spin, styles, discMat, front, left, side: left ? 1 : -1 };
 }

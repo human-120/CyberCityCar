@@ -115,7 +115,7 @@ export class GameAudio {
     const hi = smoothstep(2600, 5200, rpm);
     set(this.layers[0].g.gain, (1 - hi) * 0.9); set(this.layers[1].g.gain, hi * 0.85);
     set(this.engineLP.frequency, 380 + n * 2100 + thr * (900 + n * 4200) + (hood ? 500 : 0));
-    set(this.engineBus.gain, 0.2 + 0.17 * n + thr * 0.24);
+    set(this.engineBus.gain, car.P.electric ? 0 : 0.2 + 0.17 * n + thr * 0.24);     // электромобиль едет без звука мотора
     set(this.intakeF.frequency, 300 + n * 1500); set(this.intakeG.gain, thr * n * 0.22);
 
     const slip = Math.max(car.slipR, car.slipF * 0.8);

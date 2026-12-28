@@ -1,16 +1,17 @@
 // Машина: физика (подвеска, шины, трансмиссия) и связь с 3D-моделью.
 import * as THREE from 'three';
-import { CAR as P } from './config.js';
+import { CAR, CARS } from './config.js';
 import { clamp, lerp, smoothstep, damp, wrapAngle, approach } from './util.js';
 import { buildCarModel } from './carModel.js';
+import { buildTaycanModel } from './taycanModel.js';
 
 const G = 9.81;
-const L = P.frontAxle + P.rearAxle;
+const BUILD = { coupe: buildCarModel, taycan: buildTaycanModel };
 const RPM = 60 / (Math.PI * 2);
 
 // Настройки гаража -> коэффициенты физики. Эти же числа рисуют шкалы в гараже.
-export function deriveSetup(g) {
-  const cg = 0.48 + (g.clearance / 1000) * 1.7;
+export function deriveSetup(g, P = CAR) {
+  const cg = P.cg + (g.clearance / 1000) * 1.7;
   const c = Math.abs(g.camber);
   const halfTrack = P.halfTrack + g.trackWidth / 1000;
   return {
@@ -29,8 +30,8 @@ export function deriveSetup(g) {
 }
 
 // Оценка 0..1 для шкал в гараже
-export function setupRating(g) {
-  const s = deriveSetup(g);
+export function setupRating(g, P = CAR) {
+  const s = deriveSetup(g, P);
   const corner = s.latGrip * (1 - s.latLoss * 1.3);
   return {
     corner: clamp((corner - 0.8) / 0.22, 0.05, 1),
@@ -46,14 +47,12 @@ const torqueCurve = (rpm) => {
   return 0.5;
 };
 const tire = (a, B, C) => Math.sin(C * Math.atan(B * a));
-const gripOf = { asphalt: P.gripAsphalt, curb: P.gripCurb, grass: P.gripGrass };
-const BUMPERS = [1.3, 0, -1.3];   // центры трёх кругов, которыми машина касается стен
+const gripOf = { asphalt: CAR.gripAsphalt, curb: CAR.gripCurb, grass: CAR.gripGrass };
 
 export class Car {
-  constructor(scene, track, envMap, garage) {
-    this.track = track;
-    this.model = buildCarModel(envMap);
-    scene.add(this.model.root);
+  constructor(scene, track, envMap, id, garage) {
+    this.track = track; this.scene = scene; this.envMap = envMap; this.models = {};
+    this.use(id);
     this.events = [];               // удары, переключения и т.п. — разбирает main.js
     this.wheels = [0, 1, 2, 3].map(() => ({ s: {}, bump: 0, h: 0, x: 0, z: 0, spinAngle: 0 }));
     this.loc = {};
@@ -63,9 +62,17 @@ export class Car {
     this.applyGarage(garage);
   }
 
+  // Сменить машину: своя модель, масса, размеры и привод
+  use(id) {
+    if (this.model) this.scene.remove(this.model.root);
+    this.id = id; this.P = CARS[id]; this.L = this.P.frontAxle + this.P.rearAxle;
+    this.bumpers = [1, 0, -1].map((k) => k * (this.P.halfLength - this.P.halfWidth));      // круги, которыми машина касается стен
+    this.model = this.models[id] ||= BUILD[id](this.envMap); this.scene.add(this.model.root);
+  }
+
   applyGarage(g) {
     this.garage = { ...g };
-    this.setup = deriveSetup(g);
+    this.setup = deriveSetup(g, this.P);
     this.model.paint.color.set(g.color);
     this.model.rimMat.color.set(g.rimColor);
     this.model.setRimStyle(g.rimStyle);
@@ -86,7 +93,7 @@ export class Car {
     this.y = y; this.ground = y; this.lost = false; this.safeT = 0; this.touching = 0; this.vy = 0; this.airborne = false;
     this.pitch = this.pitchV = this.roll = this.rollV = 0;
     this.gear = gear; this.shiftT = 0; this.autoCool = 0;
-    this.rpm = P.idle; this.spin = 0; this.steer = 0; this.axF = this.ayF = 0; this.load = 1;
+    this.rpm = this.P.idle; this.spin = 0; this.steer = 0; this.axF = this.ayF = 0; this.load = 1;
     this.u = this.w = 0; this.beta = 0; this.limiterT = 0; this.driftT = 0;
     this.slipF = this.slipR = 0; this.rearW = 0; this.frontW = 0; this.gLast = null;
     this.throttle = this.brake = 0; this.wheelsOnGrass = 0;
@@ -97,40 +104,45 @@ export class Car {
   }
 
   locate() {
-    const t = this.track, s = Math.sin(this.yaw), c = Math.cos(this.yaw), ht = this.setup?.halfTrack ?? P.halfTrack;
+    const t = this.track, s = Math.sin(this.yaw), c = Math.cos(this.yaw), ht = this.setup?.halfTrack ?? this.P.halfTrack;
     t.sample(this.x, this.z, this.y, this.loc);
     this.lost = this.loc.h < -50;
     const base = this.lost ? -6 : this.loc.h;
     this.wheels.forEach((w, i) => {
-      const lz = i < 2 ? P.frontAxle : -P.rearAxle, lx = (i % 2 ? -1 : 1) * ht;
+      const lz = i < 2 ? this.P.frontAxle : -this.P.rearAxle, lx = (i % 2 ? -1 : 1) * ht;
       w.x = this.x + s * lz + c * lx; w.z = this.z + c * lz - s * lx;
       t.sample(w.x, w.z, this.y, w.s);
       w.h = w.s.h < -50 ? base : w.s.h;
     });
     const [a, b, d, e] = this.wheels.map((w) => w.h);
     this.ground = (a + b + d + e) / 4;
-    this.gradF = (a + b - d - e) / 2 / L;
+    this.gradF = (a + b - d - e) / 2 / this.L;
     this.gradL = (a + d - b - e) / 2 / (2 * ht);
   }
 
   get speed() { return Math.hypot(this.vx, this.vz); }
   get kmh() { return this.speed * 3.6; }
-  gearName() { return this.gear < 0 ? 'R' : this.gear === 0 ? 'N' : String(this.gear); }
-  ratio(g = this.gear) { return g > 0 ? P.gears[g] * P.finalDrive : g < 0 ? -P.reverse * P.finalDrive : 0; }
+  gearName() { return this.gear < 0 ? 'R' : this.P.electric ? 'D' : this.gear === 0 ? 'N' : String(this.gear); }
+  ratio(g = this.gear) { if (this.P.electric) return Math.sign(g); return g > 0 ? this.P.gears[g] * this.P.finalDrive : g < 0 ? -this.P.reverse * this.P.finalDrive : 0; }
 
   shift(dir) {
+    if (this.P.electric) {                                   // только D и R
+      const g = dir > 0 ? 1 : -1; if (g === this.gear) return;
+      if (Math.abs(this.u) > 2) return this.events.push({ type: 'deny', text: `${g > 0 ? 'D' : 'R'} включается только после остановки` });
+      this.gear = g; return;
+    }
     const g = clamp(this.gear + dir, -1, 6);
     if (g === this.gear) return;
     if (g < 0 && this.u > 2) return this.events.push({ type: 'deny', text: 'R включается только после остановки' });
     if (g > 0 && this.gear === 0 && this.u < -2) return this.events.push({ type: 'deny', text: 'Сначала остановитесь, затем включайте 1' });
-    if (dir < 0 && g > 0 && (this.u / P.wheelRadius) * this.ratio(g) * RPM > 8700) return this.events.push({ type: 'deny', text: `Слишком быстро для ${g}-й передачи` });
+    if (dir < 0 && g > 0 && (this.u / this.P.wheelRadius) * this.ratio(g) * RPM > 8700) return this.events.push({ type: 'deny', text: `Слишком быстро для ${g}-й передачи` });
     this.gear = g;
-    this.shiftT = P.shiftTime;
+    this.shiftT = this.P.shiftTime;
     this.events.push({ type: 'shift', dir });
   }
 
   step(dt, inp) {
-    const S = this.setup, m = P.mass;
+    const S = this.setup, m = this.P.mass;
     this.savePrev();
     this.throttle = inp.throttle; this.brake = inp.brake; this.handbrake = inp.handbrake;
     const s = Math.sin(this.yaw), c = Math.cos(this.yaw);
@@ -169,46 +181,53 @@ export class Car {
     this.load = damp(this.load, clamp(f / G, 0, 1.6), 40, dt);
 
     // --- Нагрузка на оси и предел сцепления ---
-    const down = P.downforce * u * u;
-    const trans = (m * this.axF * S.cg) / L;
-    const Fzf = Math.max(0, ((m * G * P.rearAxle) / L) * this.load - trans + down * 0.42);
-    const Fzr = Math.max(0, ((m * G * P.frontAxle) / L) * this.load + trans + down * 0.58);
+    const down = this.P.downforce * u * u;
+    const trans = (m * this.axF * S.cg) / this.L;
+    const Fzf = Math.max(0, ((m * G * this.P.rearAxle) / this.L) * this.load - trans + down * 0.42);
+    const Fzr = Math.max(0, ((m * G * this.P.frontAxle) / this.L) * this.load + trans + down * 0.58);
     const latK = S.latGrip * (1 - S.latLoss * Math.min(1.4, Math.abs(this.ayF) / G));
     const capF = muF * Fzf, capR = muR * Fzr;
 
     // --- Руль ---
     const gripAcc = muF * G * 1.05;
-    const maxSteer = Math.min(P.maxSteer, (L * gripAcc) / Math.max(1, u * u) + 0.1);
+    const maxSteer = Math.min(this.P.maxSteer, (this.L * gripAcc) / Math.max(1, u * u) + 0.1);
     let target = inp.steer * maxSteer;
     if (u > 5) target += clamp(this.beta, -0.75, 0.75) * smoothstep(0.03, 0.16, Math.abs(this.beta)) * 0.82; // помощь в контрруле
     this.steer = approach(this.steer, clamp(target, -0.68, 0.68), 4.6 * S.steerRate * dt);
     const low = clamp(u / 3, -1, 1), den = Math.max(au, 3);
-    const af = Math.atan2(w + P.frontAxle * this.r, den) - this.steer * low;
-    const ar = Math.atan2(w - P.rearAxle * this.r, den);
+    const af = Math.atan2(w + this.P.frontAxle * this.r, den) - this.steer * low;
+    const ar = Math.atan2(w - this.P.rearAxle * this.r, den);
 
     // --- Двигатель и трансмиссия ---
     this.shiftT = Math.max(0, this.shiftT - dt);
     this.autoCool = Math.max(0, this.autoCool - dt);
-    if (inp.autoGear && this.gear > 0 && !this.shiftT && !this.autoCool && !inp.hold) {
-      const at = (g) => (au / P.wheelRadius) * this.ratio(g) * RPM;
+    if (!this.P.electric && inp.autoGear && this.gear > 0 && !this.shiftT && !this.autoCool && !inp.hold) {
+      const at = (g) => (au / this.P.wheelRadius) * this.ratio(g) * RPM;
       if (this.gear < 6 && at(this.gear) > 7350 && this.throttle > 0.3) { this.shift(1); this.autoCool = 0.45; }
       else if (this.gear > 1 && at(this.gear - 1) < (this.throttle > 0.5 ? 5600 : 4300)) { this.shift(-1); this.autoCool = 0.3; }
     }
     const ratio = this.ratio();
     const engaged = ratio !== 0 && !this.shiftT && !this.handbrake && !inp.hold;
     const wheelRpm = Math.max(0, (this.rearW * ratio) * RPM);
-    if (engaged) {
-      const launch = P.idle + this.throttle * 2700;
-      this.rpm = damp(this.rpm, Math.max(wheelRpm, launch, P.idle), 26, dt);
+    if (this.P.electric) this.rpm = 0;
+    else if (engaged) {
+      const launch = this.P.idle + this.throttle * 2700;
+      this.rpm = damp(this.rpm, Math.max(wheelRpm, launch, this.P.idle), 26, dt);
     } else {
-      const free = P.idle + this.throttle * (P.limiter + 250 - P.idle);
-      this.rpm = approach(this.rpm, this.shiftT && ratio ? Math.max(P.idle, wheelRpm) : free, (free > this.rpm ? 13000 : 7000) * dt);
+      const free = this.P.idle + this.throttle * (this.P.limiter + 250 - this.P.idle);
+      this.rpm = approach(this.rpm, this.shiftT && ratio ? Math.max(this.P.idle, wheelRpm) : free, (free > this.rpm ? 13000 : 7000) * dt);
     }
     this.limiterT = Math.max(0, this.limiterT - dt);
-    if (this.rpm > P.limiter) { this.limiterT = 0.05; this.rpm = Math.min(this.rpm, P.maxRpm); if (!engaged) this.rpm -= 350; }
+    if (this.rpm > this.P.limiter) { this.limiterT = 0.05; this.rpm = Math.min(this.rpm, this.P.maxRpm); if (!engaged) this.rpm -= 350; }
     this.limiting = this.limiterT > 0;
     let Fd = 0;
-    if (engaged && !this.limiting) Fd = (P.torque * torqueCurve(this.rpm) * this.throttle * ratio * 0.92) / P.wheelRadius;
+    let Ff = 0;                                              // тяга передней оси (полный привод)
+    if (this.P.electric) {
+      const top = this.gear > 0 ? this.P.topSpeed : this.P.reverseSpeed, F = engaged ? Math.min(this.P.maxForce, this.P.power / Math.max(au, 1)) * clamp((top - au) / 3, 0, 1) * this.throttle * this.gear : 0;
+      Ff = F * this.P.awd; Fd = F - Ff;
+      const regen = engaged && this.throttle < 0.08 && au > 1.5 ? -0.25 : 0;
+      this.powerK = damp(this.powerK || 0, F ? Math.abs(F) * Math.max(au, 4) / this.P.power : regen, 9, dt);
+    } else if (engaged && !this.limiting) Fd = (this.P.torque * torqueCurve(this.rpm) * this.throttle * ratio * 0.92) / this.P.wheelRadius;
 
     // --- Задняя ось: тяга, ручник, пробуксовка ---
     // Ручник «взводит» дрифт; дальше его держат газ и руль
@@ -237,10 +256,11 @@ export class Car {
     this.spin = damp(this.spin, spinTarget, 9, dt);
 
     // --- Тормоза (только замедляют, назад не везут) ---
-    const bf = Math.min(this.brake * P.brakeForce * 0.62, capF * S.longGrip * 0.95);
-    const br = this.handbrake ? 0 : Math.min(this.brake * P.brakeForce * 0.38, capR * S.longGrip * 0.9);
+    const bf = Math.min(this.brake * this.P.brakeForce * 0.62, capF * S.longGrip * 0.95);
+    const br = this.handbrake ? 0 : Math.min(this.brake * this.P.brakeForce * 0.38, capR * S.longGrip * 0.9);
     resist += bf + br;
-    const latF = Math.sqrt(1 - 0.45 * (capF > 0 ? (bf / capF) ** 2 : 0));
+    const limF = capF * S.longGrip * 0.95 * Math.sqrt(Math.max(0.1, 1 - (0.92 * Math.abs(tire(af, 11.5, 1.42))) ** 2)), Fxf = clamp(Ff, -limF, limF);
+    const latF = Math.sqrt(1 - 0.45 * (capF > 0 ? (bf / capF) ** 2 : 0)) * Math.sqrt(1 - 0.4 * (capF > 0 ? (Fxf / capF) ** 2 : 0));
     if (br > 0) latR *= Math.sqrt(1 - 0.35 * (br / capR) ** 2);
 
     // --- Боковые силы ---
@@ -250,21 +270,22 @@ export class Car {
     // --- Сопротивления ---
     const grass = this.wheelsOnGrass / 4;
     resist += m * G * (0.013 + 0.055 * grass) + grass * 60 * au;
-    if (engaged && this.throttle < 0.08 && au > 0.4) resist += ((30 + this.rpm * 0.011) * Math.abs(ratio)) / P.wheelRadius;
+    if (this.P.electric) { if (engaged && this.throttle < 0.08 && au > 0.4) resist += m * 1.3; }   // рекуперация
+    else if (engaged && this.throttle < 0.08 && au > 0.4) resist += ((30 + this.rpm * 0.011) * Math.abs(ratio)) / this.P.wheelRadius;
     if (inp.hold) resist += 20000;
-    const drag = P.dragArea * S.drag * v;
+    const drag = this.P.dragArea * S.drag * v;
 
     // --- Интегрирование ---
     const onG = Math.min(1, this.load + 0.05);
-    let ax = (Fxr - Fyf * Math.sin(this.steer) * low - drag * u) / m - G * this.gradF * onG;
-    const ay = (Fyr + Fyf * Math.cos(this.steer) - drag * w) / m - G * this.gradL * onG;
+    let ax = (Fxr + Fxf * Math.cos(this.steer) - Fyf * Math.sin(this.steer) * low - drag * u) / m - G * this.gradF * onG;
+    const ay = (Fyr + Fyf * Math.cos(this.steer) + Fxf * Math.sin(this.steer) - drag * w) / m - G * this.gradL * onG;
     const u1 = u + ax * dt;
     const stop = Math.min((resist / m) * dt, Math.abs(u1)) * Math.sign(u1);
     ax -= stop / dt;
     this.axF = damp(this.axF, ax, 14, dt); this.ayF = damp(this.ayF, ay, 14, dt);
     this.vx += (ax * s + ay * c) * dt; this.vz += (ax * c - ay * s) * dt;
 
-    let rd = (P.frontAxle * Fyf * Math.cos(this.steer) - P.rearAxle * Fyr) / P.inertia;
+    let rd = (this.P.frontAxle * (Fyf * Math.cos(this.steer) + Fxf * Math.sin(this.steer)) - this.P.rearAxle * Fyr) / this.P.inertia;
     rd -= this.r * (armed ? 0.5 : 1.3 + Math.max(0, u) * 0.03);
     if (armed) {
       // Аркадная помощь: руль задаёт угол заноса, поворот кузова подстраивается под него
@@ -281,7 +302,7 @@ export class Car {
 
     // --- Крен и тангаж кузова ---
     const kp = 0.0036 / S.stiffness * (S.cg / 0.48), wr = 12 * Math.sqrt(S.stiffness), zr = 0.5 * this.garage.damping;
-    const pT = Math.atan(this.gradF + bumpF / L) + kp * this.axF, rT = Math.atan(this.gradL + bumpL / (2 * S.halfTrack)) + kp * 1.35 * this.ayF;
+    const pT = Math.atan(this.gradF + bumpF / this.L) + kp * this.axF, rT = Math.atan(this.gradL + bumpL / (2 * S.halfTrack)) + kp * 1.35 * this.ayF;
     if (!this.airborne) {
       this.pitchV += (wr * wr * (pT - this.pitch) - 2 * zr * wr * this.pitchV) * dt;
       this.rollV += (wr * wr * (rT - this.roll) - 2 * zr * wr * this.rollV) * dt;
@@ -290,8 +311,8 @@ export class Car {
 
     // --- Вращение колёс и нагрев дисков ---
     const lock = this.handbrake ? 0 : 1;
-    this.rearW = damp(this.rearW, ((u + this.spin * Math.sign(ratio || 1)) / P.wheelRadius) * lock, 30, dt);
-    this.frontW = u / P.wheelRadius;
+    this.rearW = damp(this.rearW, ((u + this.spin * Math.sign(ratio || 1)) / this.P.wheelRadius) * lock, 30, dt);
+    this.frontW = u / this.P.wheelRadius;
     this.discHeat[0] = clamp(this.discHeat[0] + ((bf / 12000) * au * 0.018 - this.discHeat[0] * 0.35) * dt, 0, 1);
     this.discHeat[1] = clamp(this.discHeat[1] + (((br + (this.handbrake ? 4000 : 0)) / 9000) * au * 0.01 - this.discHeat[1] * 0.35) * dt, 0, 1);
 
@@ -309,10 +330,10 @@ export class Car {
 
   // Стены, столбы и припаркованные машины. Удар — обычный импульс в точке касания, он же разворачивает кузов
   collide() {
-    const m = P.mass, I = P.inertia; this.touching = Math.max(0, this.touching - 1);
+    const m = this.P.mass, I = this.P.inertia; this.touching = Math.max(0, this.touching - 1);
     for (let it = 0; it < 4; it++) {
       const s = Math.sin(this.yaw), c = Math.cos(this.yaw); let hit = null;
-      for (const l of BUMPERS) { const h = this.track.city.touch(this.x + s * l, this.z + c * l, P.halfWidth, this.y); if (h && (!hit || h.pen > hit.pen)) hit = h; }
+      for (const l of this.bumpers) { const h = this.track.city.touch(this.x + s * l, this.z + c * l, this.P.halfWidth, this.y); if (h && (!hit || h.pen > hit.pen)) hit = h; }
       if (!hit) break;
       const { nx, nz, pen, px, pz } = hit; this.touching = 30;
       this.x += nx * (pen + 0.002); this.z += nz * (pen + 0.002);
@@ -364,7 +385,7 @@ export class Car {
     M.wheels.forEach((w, i) => {
       const q = this.wheels[i], front = i < 2;
       q.spinAngle += (front ? this.frontW : this.rearW) * dt;
-      w.pivot.position.set(w.side * S.halfTrack, q.h - this.ground + q.bump + P.wheelRadius + lift, front ? P.frontAxle : -P.rearAxle);
+      w.pivot.position.set(w.side * S.halfTrack, q.h - this.ground + q.bump + this.P.wheelRadius + lift, front ? this.P.frontAxle : -this.P.rearAxle);
       w.pivot.rotation.y = front ? this.steer : 0;
       w.camber.rotation.z = (w.side * Math.abs(this.garage.camber) * Math.PI) / 180;
       w.spin.rotation.x = q.spinAngle * w.side;
