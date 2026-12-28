@@ -1,0 +1,164 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Grünring — гонка по ночному городу</title>
+  <meta name="description" content="3D-гонка в браузере: ночной неоновый город, механическая коробка, дрифт и гараж.">
+  <meta name="theme-color" content="#14181c">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%2314181c'/%3E%3Cpath d='M6 20c0-8 5-12 10-12s10 3 10 8-5 4-8 5-3 4-6 4-6-2-6-5z' fill='none' stroke='%23e23a2c' stroke-width='3'/%3E%3C/svg%3E">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Sofia+Sans+Extra+Condensed:ital,wght@0,500;0,700;0,800;1,800&family=Sofia+Sans:wght@400;600&display=swap">
+  <link rel="stylesheet" href="css/style.css">
+  <script type="importmap">
+    { "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js", "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/" } }
+  </script>
+</head>
+<body data-screen="loading">
+  <canvas id="scene" aria-label="Игровая сцена"></canvas>
+  <div id="fade"></div>
+
+  <div id="loading">
+    <p class="logo">Grünring</p>
+    <p id="loadingText">Строим город…</p>
+  </div>
+
+  <!-- Главное меню -->
+  <section class="screen" id="screen-menu" aria-label="Главное меню">
+    <div class="side">
+      <h1 class="logo">Grünring</h1>
+      <p class="lead"><span id="menuLength"></span> по ночному городу. <span id="menuBest"></span></p>
+      <nav class="menu">
+        <button data-act="start">Старт</button>
+        <button data-act="settings">Настройки</button>
+        <button data-act="garage">Гараж</button>
+      </nav>
+    </div>
+    <dl class="keys">
+      <div><dt><kbd>W</kbd></dt><dd>газ</dd></div>
+      <div><dt><kbd>S</kbd></dt><dd>тормоз</dd></div>
+      <div><dt><kbd>A</kbd><kbd>D</kbd></dt><dd>руль</dd></div>
+      <div><dt><kbd>Пробел</kbd></dt><dd>ручник</dd></div>
+      <div><dt><kbd>↑</kbd><kbd>↓</kbd></dt><dd>передачи</dd></div>
+      <div><dt><kbd>C</kbd></dt><dd>камера</dd></div>
+      <div><dt><kbd>R</kbd></dt><dd>вернуть на дорогу</dd></div>
+      <div><dt><kbd>Esc</kbd></dt><dd>пауза</dd></div>
+    </dl>
+  </section>
+
+  <!-- Настройки -->
+  <section class="screen" id="screen-settings" aria-label="Настройки">
+    <div class="side panel">
+      <header><h2>Настройки</h2><button class="back" data-act="back">Назад</button></header>
+      <div class="scroll">
+        <label class="row range"><span>Звук машины</span><output></output><input type="range" min="0" max="1" step="0.05" data-set="engineVolume" data-fmt="pct"></label>
+        <label class="row switch"><span>Музыка</span><input type="checkbox" data-set="musicOn"></label>
+        <label class="row range"><span>Громкость музыки</span><output></output><input type="range" min="0" max="1" step="0.05" data-set="musicVolume" data-fmt="pct"></label>
+        <fieldset class="row seg"><legend>Качество графики</legend>
+          <div>
+            <label><input type="radio" name="quality" value="low" data-set="quality"><span>Low</span></label>
+            <label><input type="radio" name="quality" value="medium" data-set="quality"><span>Medium</span></label>
+            <label><input type="radio" name="quality" value="high" data-set="quality"><span>High</span></label>
+          </div>
+          <small id="qualityNote"></small>
+        </fieldset>
+        <label class="row range"><span>Чувствительность руля</span><output></output><input type="range" min="0.5" max="1.6" step="0.05" data-set="sensitivity" data-fmt="pct"></label>
+        <label class="row switch"><span>Автоматическая коробка<small>Переключает 1–6 сама. R и N — всегда вручную.</small></span><input type="checkbox" data-set="autoGear"></label>
+        <label class="row switch"><span>FPS и телеметрия</span><input type="checkbox" data-set="telemetry"></label>
+      </div>
+    </div>
+  </section>
+
+  <!-- Гараж -->
+  <section class="screen" id="screen-garage" aria-label="Гараж">
+    <div class="side panel">
+      <header><h2>Гараж</h2><button class="back" data-act="back">Назад</button></header>
+      <div class="scroll">
+        <fieldset class="row"><legend>Цвет кузова</legend>
+          <div class="swatches" id="paints"></div>
+          <label class="custom"><input type="color" data-car="color"><span>Свой цвет</span></label>
+        </fieldset>
+        <fieldset class="row seg"><legend>Колёсные диски</legend>
+          <div id="rims"></div>
+          <div class="swatches small" id="rimPaints"></div>
+        </fieldset>
+        <label class="row range"><span>Клиренс</span><output></output><input type="range" min="-35" max="50" step="5" data-car="clearance" data-fmt="mm"></label>
+        <label class="row range"><span>Жёсткость пружин</span><output></output><input type="range" min="0.5" max="1.7" step="0.05" data-car="stiffness" data-fmt="pct"></label>
+        <label class="row range"><span>Демпфирование</span><output></output><input type="range" min="0.4" max="1.8" step="0.05" data-car="damping" data-fmt="pct"></label>
+        <label class="row range"><span>Развал</span><output></output><input type="range" min="-5" max="0" step="0.25" data-car="camber" data-fmt="deg"></label>
+        <label class="row range"><span>Ширина колеи</span><output></output><input type="range" min="-20" max="45" step="5" data-car="trackWidth" data-fmt="mm"></label>
+        <dl class="ratings" aria-label="Влияние настроек">
+          <div><dt>Держак в поворотах</dt><dd><i id="rate-corner"></i></dd></div>
+          <div><dt>Торможение и тяга</dt><dd><i id="rate-brake"></i></dd></div>
+          <div><dt>Отклик на руль</dt><dd><i id="rate-response"></i></dd></div>
+          <div><dt>Езда по кочкам</dt><dd><i id="rate-bumps"></i></dd></div>
+        </dl>
+        <button class="plain" data-act="resetGarage">Вернуть заводские</button>
+      </div>
+    </div>
+    <p class="hint">Потяните машину, чтобы осмотреть</p>
+  </section>
+
+  <!-- Пауза -->
+  <section class="screen" id="screen-pause" aria-label="Пауза">
+    <div class="side">
+      <h2 class="logo">Пауза</h2>
+      <nav class="menu">
+        <button data-act="resume">Продолжить</button>
+        <button data-act="restart">Начать заново</button>
+        <button data-act="settings">Настройки</button>
+        <button data-act="quit">В главное меню</button>
+      </nav>
+    </div>
+  </section>
+
+  <!-- HUD -->
+  <div id="hud" aria-live="off">
+    <div class="timing">
+      <p id="lapNo">Круг 1</p>
+      <p id="lapTime">0:00.0</p>
+      <p id="lapInfo"></p>
+    </div>
+    <div class="hudButtons">
+      <button data-act="camera" title="Сменить камеру (C)"><span id="camName">Сзади</span><kbd>C</kbd></button>
+      <button data-act="pause" title="Пауза и выход в меню (Esc)">Пауза<kbd>Esc</kbd></button>
+    </div>
+    <div class="center">
+      <p id="section"></p>
+      <p id="toast"></p>
+      <p id="count"></p>
+    </div>
+    <canvas id="map" width="360" height="280"></canvas>
+    <div class="cluster">
+      <ol id="gears" aria-label="Передачи"></ol>
+      <div class="dial">
+        <svg viewBox="0 0 220 220" aria-hidden="true">
+          <g id="ticks"></g>
+          <path id="tachBg" /><path id="tachRed" /><path id="tachFg" />
+        </svg>
+        <p class="speed"><b id="speed">0</b><span>км/ч</span></p>
+        <p class="gear" id="gear">N</p>
+      </div>
+      <p id="gearHint"></p>
+    </div>
+    <pre id="telemetry"></pre>
+  </div>
+
+  <!-- Сенсорное управление: видно только на устройствах без мыши -->
+  <div id="touch">
+    <div><button data-key="KeyA" aria-label="Влево">◀</button><button data-key="KeyD" aria-label="Вправо">▶</button></div>
+    <div><button data-key="ArrowDown">−</button><button data-key="ArrowUp">+</button><button data-key="KeyR">Сброс</button><button data-key="Space">Ручник</button><button data-key="KeyS">Тормоз</button><button data-key="KeyW">Газ</button></div>
+  </div>
+
+  <noscript>Для игры нужен JavaScript.</noscript>
+  <script>
+    // Понятное сообщение, если модули или CDN не загрузились
+    window.addEventListener('error', function (e) {
+      if (document.body.dataset.screen === 'loading') document.getElementById('loadingText').textContent =
+        location.protocol === 'file:' ? 'Откройте игру через локальный сервер: python3 -m http.server' : 'Не удалось загрузить игру. Проверьте интернет и обновите страницу. ' + (e.message || '');
+    }, true);
+  </script>
+  <script type="module" src="js/main.js"></script>
+</body>
+</html>

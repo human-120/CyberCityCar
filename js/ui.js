@@ -1,0 +1,204 @@
+// Меню, настройки, гараж, HUD и сохранение в localStorage.
+import { STORAGE_KEY, DEFAULT_SETTINGS, DEFAULT_GARAGE, PAINTS, RIM_PAINTS, RIM_STYLES, CAR } from './config.js';
+import { setupRating } from './car.js';
+import { clamp } from './util.js';
+
+const $ = (s) => document.querySelector(s);
+const $$ = (s) => [...document.querySelectorAll(s)];
+
+export function loadStore() {
+  let raw = {};
+  try { raw = JSON.parse(localStorage.getItem(STORAGE_KEY)) || {}; } catch { /* хранилище недоступно — играем без сохранения */ }
+  const pick = (def, src) => Object.fromEntries(Object.entries(def).map(([k, v]) => [k, typeof src?.[k] === typeof v ? src[k] : v]));
+  const store = { settings: pick(DEFAULT_SETTINGS, raw.settings), garage: pick(DEFAULT_GARAGE, raw.garage), best: raw.bestCity?.time > 0 && Array.isArray(raw.bestCity.splits) ? raw.bestCity : null, forest: raw.best };
+  if (!['low', 'medium', 'high'].includes(store.settings.quality)) store.settings.quality = 'medium';
+  if (!RIM_STYLES[store.garage.rimStyle]) store.garage.rimStyle = 0;
+  for (const k of ['color', 'rimColor']) if (!/^#[0-9a-f]{6}$/i.test(store.garage[k])) store.garage[k] = DEFAULT_GARAGE[k];
+  return store;
+}
+export function saveStore(store) {
+  // Рекорд лесной трассы (best) остаётся в хранилище, городской лежит отдельно
+  const { settings, garage, best, forest } = store;
+  try { localStorage.setItem(STORAGE_KEY, JSON.stringify({ settings, garage, bestCity: best, best: forest })); } catch { /* приватный режим */ }
+}
+
+export const formatTime = (t, digits = 1) => {
+  const f = 10 ** digits, r = Math.floor(t * f + 1e-6) / f, m = Math.floor(r / 60);
+  return `${m}:${(r - m * 60).toFixed(digits).padStart(digits + 3, '0')}`;
+};
+
+const FMT = {
+  pct: (v) => `${Math.round(v * 100)}%`,
+  mm: (v) => `${v > 0 ? '+' : v < 0 ? '−' : ''}${Math.abs(v)} мм`,
+  deg: (v) => `${v < 0 ? '−' : ''}${Math.abs(v).toFixed(2).replace('.', ',')}°`,
+};
+const QUALITY_NOTE = {
+  low: 'Без отражений и свечения, меньше мелочей на улицах — для слабых компьютеров.',
+  medium: 'Отражения в мокром асфальте, свечение неона, плотность пикселей до 1,5.',
+  high: 'Чёткие отражения, все мелочи улиц, густой дым, плотность пикселей до 2.',
+};
+
+export class UI {
+  constructor(store, on) {
+    this.store = store; this.on = on; this.cache = {};
+    document.addEventListener('click', (e) => {
+      const b = e.target.closest('[data-act]');
+      if (b) { b.blur(); on.action(b.dataset.act); }
+    });
+    // Мышь и клавиатура подсвечивают один и тот же пункт
+    for (const b of $$('.menu button')) b.addEventListener('pointerenter', () => b.focus({ preventScroll: true }));
+    this.bindSettings(); this.bindGarage(); this.buildDial();
+    this.timers = {};
+  }
+
+  get screen() { return document.body.dataset.screen; }
+  show(name) {
+    document.body.dataset.screen = name;
+    if (name !== 'race') this.focusFirst();
+  }
+  focusFirst() { $(`#screen-${this.screen} button`)?.focus({ preventScroll: true }); }
+
+  // Стрелки ходят по пунктам меню
+  menuKey(code) {
+    if (this.screen !== 'menu' && this.screen !== 'pause') return false;
+    const d = code === 'ArrowDown' || code === 'KeyS' ? 1 : code === 'ArrowUp' || code === 'KeyW' ? -1 : 0;
+    if (!d) return false;
+    const list = $$(`#screen-${this.screen} .menu button`), i = list.indexOf(document.activeElement);
+    list[(i + d + list.length) % list.length].focus();
+    return true;
+  }
+
+  paintRange(el, v) {
+    el.style.setProperty('--fill', `${((v - el.min) / (el.max - el.min)) * 100}%`);
+    const out = el.parentElement.querySelector('output');
+    if (out) out.textContent = FMT[el.dataset.fmt](v);
+  }
+
+  bindSettings() {
+    this.syncSettings();
+    for (const el of $$('[data-set]')) {
+      el.addEventListener(el.type === 'range' ? 'input' : 'change', () => {
+        const k = el.dataset.set;
+        this.store.settings[k] = el.type === 'checkbox' ? el.checked : el.type === 'range' ? +el.value : el.value;
+        this.syncSettings(); saveStore(this.store); this.on.settings(k);
+      });
+    }
+  }
+  syncSettings() {
+    const s = this.store.settings;
+    for (const el of $$('[data-set]')) {
+      const v = s[el.dataset.set];
+      if (el.type === 'checkbox') el.checked = v;
+      else if (el.type === 'radio') el.checked = el.value === v;
+      else { el.value = v; this.paintRange(el, v); }
+    }
+    $('#qualityNote').textContent = QUALITY_NOTE[s.quality];
+  }
+
+  bindGarage() {
+    const swatch = (list, key, host) => {
+      for (const [hex, name] of list) {
+        const b = document.createElement('button');
+        b.type = 'button'; b.style.background = hex; b.title = name; b.setAttribute('aria-label', name); b.dataset.hex = hex; b.dataset.key = key;
+        b.onclick = () => this.setCar(key, hex);
+        $(host).append(b);
+      }
+    };
+    swatch(PAINTS, 'color', '#paints'); swatch(RIM_PAINTS, 'rimColor', '#rimPaints');
+    $('#rims').innerHTML = RIM_STYLES.map((n, i) => `<label><input type="radio" name="rim" value="${i}" data-car="rimStyle"><span>${n}</span></label>`).join('');
+    for (const el of $$('[data-car]')) {
+      el.addEventListener(el.type === 'radio' ? 'change' : 'input', () => this.setCar(el.dataset.car, el.type === 'color' ? el.value : +el.value));
+    }
+    this.syncGarage();
+  }
+  setCar(k, v) { this.store.garage[k] = v; this.syncGarage(); saveStore(this.store); this.on.garage(k); }
+  resetGarage() { Object.assign(this.store.garage, DEFAULT_GARAGE); this.syncGarage(); saveStore(this.store); this.on.garage('clearance'); }
+  syncGarage() {
+    const g = this.store.garage;
+    for (const el of $$('[data-car]')) {
+      const v = g[el.dataset.car];
+      if (el.type === 'radio') el.checked = +el.value === v;
+      else { el.value = v; if (el.type === 'range') this.paintRange(el, v); }
+    }
+    for (const b of $$('.swatches button')) b.setAttribute('aria-pressed', String(g[b.dataset.key].toLowerCase() === b.dataset.hex));
+    const r = setupRating(g);
+    for (const k in r) $(`#rate-${k}`).style.width = `${r[k] * 100}%`;
+  }
+
+  menuInfo(track, best) {
+    $('#menuLength').textContent = `${(track.length / 1000).toFixed(1).replace('.', ',')} км`;
+    $('#menuBest').textContent = best ? `Лучший круг ${formatTime(best.time, 2)}.` : 'Лучшего круга пока нет.';
+  }
+
+  fade(on) { $('#fade').classList.toggle('on', on); }
+
+  // ---------- HUD ----------
+  buildDial() {
+    const C = 110, R = 92, A0 = 140, SW = 260, pt = (a, r) => [C + Math.cos((a * Math.PI) / 180) * r, C + Math.sin((a * Math.PI) / 180) * r].map((v) => v.toFixed(2));
+    const arc = (f0, f1) => { const a = A0 + SW * f0, b = A0 + SW * f1; return `M${pt(a, R)}A${R} ${R} 0 ${b - a > 180 ? 1 : 0} 1 ${pt(b, R)}`; };
+    const max = CAR.maxRpm;
+    $('#tachBg').setAttribute('d', arc(0, 1)); $('#tachRed').setAttribute('d', arc(CAR.redline / max, 1)); $('#tachFg').setAttribute('d', arc(0, 1));
+    this.tach = $('#tachFg'); this.tachLen = (Math.PI * R * SW) / 180;
+    this.tach.style.strokeDasharray = `0 ${this.tachLen}`;
+    let t = '';
+    for (let k = 0; k <= 8; k++) { const [x, y] = pt(A0 + (SW * k * 1000) / max, 74); t += `<text x="${x}" y="${y}">${k}</text>`; }
+    $('#ticks').innerHTML = t;
+    $('#gears').innerHTML = ['R', 'N', 1, 2, 3, 4, 5, 6].map((g) => `<li data-g="${g}">${g}</li>`).join('');
+    this.gearEls = $$('#gears li');
+    this.el = Object.fromEntries(['gear', 'speed', 'lapTime', 'lapNo', 'lapInfo', 'gearHint', 'section', 'toast', 'count', 'telemetry', 'camName'].map((k) => [k, $(`#${k}`)]));
+    this.dial = $('.dial');
+  }
+
+  text(k, v) { if (this.cache[k] !== v) { this.cache[k] = v; this.el[k].textContent = v; } }
+
+  updateHud(car, race) {
+    const g = car.gearName();
+    this.text('gear', g);
+    if (this.cache.g !== g) { this.cache.g = g; this.gearEls.forEach((e) => e.classList.toggle('on', e.dataset.g === g)); }
+    this.text('speed', String(Math.round(car.kmh)));
+    this.tach.style.strokeDasharray = `${(this.tachLen * clamp(car.rpm / CAR.maxRpm, 0, 1)).toFixed(1)} 999`;
+    this.dial.classList.toggle('shift', car.rpm > CAR.redline - 250 && car.gear !== 0);
+    this.text('lapTime', formatTime(race.time));
+    this.text('lapNo', `Круг ${race.lap}`);
+    this.text('lapInfo', [race.last && `Прошлый ${formatTime(race.last, 2)}`, race.best && `Лучший ${formatTime(race.best.time, 2)}`].filter(Boolean).join('\n'));
+    this.text('gearHint', car.gear < 0 ? 'Задняя: W едет назад, S тормозит' : car.gear === 0 ? 'Нейтраль: ↑ включит 1, ↓ включит R'
+      : car.rpm > CAR.redline - 250 && car.gear < 6 && !race.auto ? '↑ следующая передача'
+      : car.gear > 1 && car.rpm < 2300 && car.throttle > 0.5 && !race.auto ? '↓ понизьте передачу' : '');
+  }
+
+  flash(k, text, ms, kind = '') {
+    const e = this.el[k];
+    e.textContent = text; this.cache[k] = text; e.dataset.kind = kind; e.classList.add('on');
+    clearTimeout(this.timers[k]);
+    this.timers[k] = setTimeout(() => e.classList.remove('on'), ms);
+  }
+  clearFlashes() { for (const k of ['section', 'toast', 'count']) this.el[k].classList.remove('on'); }
+
+  telemetry(on, lines) {
+    this.el.telemetry.classList.toggle('on', on);
+    if (on && lines) this.el.telemetry.textContent = lines;
+  }
+
+  // ---------- Мини-карта ----------
+  // Окрестности машины, курс всегда вверх: улицы, эстакада, маршрут и следующая отметка
+  initMap(route) {
+    const cv = $('#map'), im = route.city.map, half = route.city.half, k = im.width / (2 * half);
+    this.map = { ctx: cv.getContext('2d'), W: cv.width, H: cv.height, im, k, route, px: (x, z) => [(x + half) * k, (z + half) * k] };
+    const path = this.map.path = new Path2D();
+    for (let i = 0; i < route.n; i += 2) path.lineTo(...this.map.px(route.x[i], route.z[i]));
+    path.closePath();
+  }
+  drawMap(car, next) {
+    const { ctx, W, H, im, k, route, px, path } = this.map, z = W / 440 / k * 1.0, cx = W / 2, cy = H * 0.62;
+    const a = -Math.PI / 2 - Math.atan2(Math.cos(car.yaw), Math.sin(car.yaw)), [x, y] = px(car.x, car.z);
+    ctx.save(); ctx.clearRect(0, 0, W, H); ctx.beginPath(); ctx.roundRect(0, 0, W, H, 14); ctx.clip(); ctx.fillStyle = '#0d0a18'; ctx.fillRect(0, 0, W, H);
+    ctx.save(); ctx.translate(cx, cy); ctx.rotate(a); ctx.scale(z, z); ctx.translate(-x, -y); ctx.drawImage(im, 0, 0);
+    ctx.lineJoin = 'round'; ctx.strokeStyle = '#ffc21a'; ctx.lineWidth = 5 / z; ctx.stroke(path); ctx.restore();
+    // Отметка: на карте или стрелкой у края
+    const i = route.checkpoints[next], [gx, gy] = px(route.x[i], route.z[i]), c = Math.cos(a) * z, s = Math.sin(a) * z;
+    let mx = (gx - x) * c - (gy - y) * s, my = (gx - x) * s + (gy - y) * c; const f = Math.min(1, (mx < 0 ? cx - 14 : W - cx - 14) / (Math.abs(mx) || 1), (my < 0 ? cy - 14 : H - cy - 14) / (Math.abs(my) || 1)); mx *= f; my *= f;
+    ctx.beginPath(); ctx.arc(cx + mx, cy + my, f < 1 ? 8 : 10, 0, 7); ctx.fillStyle = '#e23a2c'; ctx.fill(); ctx.lineWidth = 3; ctx.strokeStyle = '#f2f1ec'; ctx.stroke();
+    ctx.translate(cx, cy); ctx.beginPath(); ctx.moveTo(0, -17); ctx.lineTo(11, 12); ctx.lineTo(0, 6); ctx.lineTo(-11, 12); ctx.closePath();
+    ctx.fillStyle = '#f2f1ec'; ctx.strokeStyle = '#14181c'; ctx.lineWidth = 3; ctx.stroke(); ctx.fill(); ctx.restore();
+  }
+}
