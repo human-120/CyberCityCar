@@ -42,6 +42,7 @@
       <div><dt><kbd>Пробел</kbd></dt><dd>ручник</dd></div>
       <div><dt><kbd>↑</kbd><kbd>↓</kbd></dt><dd>передачи</dd></div>
       <div><dt><kbd>C</kbd></dt><dd>камера</dd></div>
+      <div><dt><kbd>V</kbd></dt><dd>приборы</dd></div>
       <div><dt><kbd>M</kbd></dt><dd>карта</dd></div>
       <div><dt><kbd>R</kbd></dt><dd>вернуть на дорогу</dd></div>
       <div><dt><kbd>Esc</kbd></dt><dd>пауза</dd></div>
@@ -67,6 +68,10 @@
         <label class="row range"><span>Дальность прорисовки</span><output></output><input type="range" min="300" max="2500" step="100" data-set="drawDistance" data-fmt="dist"><small class="wide">Меньше — гуще дымка и легче слабому компьютеру, больше — видно весь город.</small></label>
         <label class="row range"><span>Чувствительность руля</span><output></output><input type="range" min="0.5" max="1.6" step="0.05" data-set="sensitivity" data-fmt="pct"></label>
         <label class="row switch"><span>Автоматическая коробка<small>Переключает 1–6 сама. R и N — всегда вручную.</small></span><input type="checkbox" data-set="autoGear"></label>
+        <fieldset class="row"><legend>Приборы в заезде</legend>
+          <div class="dashes" id="dashes"></div>
+          <small>Клавиша V меняет вид прямо на ходу.</small>
+        </fieldset>
         <label class="row switch"><span>FPS и телеметрия</span><input type="checkbox" data-set="telemetry"></label>
       </div>
     </div>
@@ -81,6 +86,10 @@
           <div id="cars"></div>
           <small id="carNote"></small>
         </fieldset>
+        <fieldset class="row seg"><legend>Готовая настройка</legend>
+          <div id="presets"></div>
+          <small id="presetNote"></small>
+        </fieldset>
         <fieldset class="row"><legend>Цвет кузова</legend>
           <div class="swatches" id="paints"></div>
           <label class="custom"><input type="color" data-car="color"><span>Свой цвет</span></label>
@@ -94,11 +103,16 @@
         <label class="row range"><span>Демпфирование</span><output></output><input type="range" min="0.4" max="1.8" step="0.05" data-car="damping" data-fmt="pct"></label>
         <label class="row range"><span>Развал</span><output></output><input type="range" min="-5" max="0" step="0.25" data-car="camber" data-fmt="deg"></label>
         <label class="row range"><span>Ширина колеи</span><output></output><input type="range" min="-20" max="45" step="5" data-car="trackWidth" data-fmt="mm"></label>
+        <label class="row range"><span>Сцепление задних шин</span><output></output><input type="range" min="0.7" max="1.1" step="0.05" data-car="rearGrip" data-fmt="pct"></label>
+        <label class="row range"><span>Выворот руля</span><output></output><input type="range" min="0.8" max="1.5" step="0.05" data-car="steerLock" data-fmt="pct"></label>
+        <label class="row range"><span>Протектор</span><output></output><input type="range" min="0" max="1" step="0.25" data-car="tread" data-fmt="tread"></label>
         <dl class="ratings" aria-label="Влияние настроек">
           <div><dt>Держак в поворотах</dt><dd><i id="rate-corner"></i></dd></div>
           <div><dt>Торможение и тяга</dt><dd><i id="rate-brake"></i></dd></div>
           <div><dt>Отклик на руль</dt><dd><i id="rate-response"></i></dd></div>
           <div><dt>Езда по кочкам</dt><dd><i id="rate-bumps"></i></dd></div>
+          <div><dt>Проходимость</dt><dd><i id="rate-offroad"></i></dd></div>
+          <div><dt>Готовность к дрифту</dt><dd><i id="rate-drift"></i></dd></div>
         </dl>
         <button class="plain" data-act="resetGarage">Вернуть заводские</button>
       </div>
@@ -154,6 +168,8 @@
     </div>
     <div id="nav"><svg id="navIcon" viewBox="0 0 48 48" aria-hidden="true"></svg><p><b id="navText"></b><span id="navLeft"></span></p></div>
     <button id="mapBtn" data-act="map" title="Открыть карту (M)" aria-label="Открыть карту"><canvas id="map" width="360" height="280"></canvas><span>Карта<kbd>M</kbd></span></button>
+    <canvas id="dash" aria-hidden="true"></canvas>
+    <p id="dashHint"></p>
     <div class="cluster">
       <ol id="gears" aria-label="Передачи"></ol>
       <div class="dial">

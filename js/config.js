@@ -10,6 +10,7 @@ export const DEFAULT_SETTINGS = {
   sensitivity: 1,
   telemetry: false,
   autoGear: false,
+  dash: 'strip',        // вид приборов: strip | arc | neon | retro | corner
   drawDistance: 2200,   // м
 };
 
@@ -22,6 +23,9 @@ export const DEFAULT_GARAGE = {
   damping: 1,       // множитель
   camber: -1.5,     // градусы
   trackWidth: 0,    // мм на сторону
+  rearGrip: 1,      // сцепление задних шин, множитель
+  steerLock: 1,     // выворот руля, множитель
+  tread: 0,         // протектор: 0 — дорожный, 1 — грязевой
 };
 
 export const PAINTS = [
@@ -98,11 +102,66 @@ export const TAYCAN = {
   idle: 0,
   maxRpm: 1, redline: 9, limiter: 9,
 };
-export const CARS = { coupe: CAR, taycan: TAYCAN };
+// Пикап: рамный внедорожник с большим клиренсом, длинными ходами подвески и полным приводом
+export const PICKUP = {
+  name: 'Пикап 4×4', note: 'Бензин, полный привод, высокий клиренс',
+  mass: 2150,
+  inertia: 4300,
+  cg: 0.7,
+  frontAxle: 1.62,
+  rearAxle: 1.58,
+  halfTrack: 0.86,
+  wheelRadius: 0.42,
+  halfWidth: 1.03,
+  halfLength: 2.72,
+  dragArea: 0.95,
+  downforce: 0.15,
+  brakeForce: 29000,
+  maxSteer: 0.62,
+  awd: 0.45,            // доля тяги на передней оси
+  travel: 0.08,         // добавка к ходу подвески, м
+  ground: 0.42,         // просвет под днищем, м
+  clearance: [-60, 90], // пределы настройки, мм
+  gears: [0, 4.1, 2.55, 1.75, 1.3, 1.02, 0.82],
+  reverse: 3.8,
+  finalDrive: 3.9,
+  torque: 640,
+  idle: 750,
+  redline: 5700,
+  limiter: 6000,
+  maxRpm: 6500,
+  shiftTime: 0.22,
+  voice: 0.8,           // мотор звучит ниже
+  hoodCam: [1.62, 0.55], lampY: 0.98, view: { dist: 1.2, up: 0.5, span: 6.3, mid: 0.85 },
+};
+export const CARS = { coupe: CAR, taycan: TAYCAN, pickup: PICKUP };
 export const DEFAULT_GARAGES = {
   coupe: DEFAULT_GARAGE,
   taycan: { ...DEFAULT_GARAGE, color: '#e8e6df', rimStyle: 2 },
+  pickup: { ...DEFAULT_GARAGE, color: '#e5641c', rimStyle: 1, rimColor: '#1b1d20', tread: 0.5 },
 };
+
+// Готовые настройки гаража. Цвет и диски они не трогают
+export const TUNING = ['clearance', 'stiffness', 'damping', 'camber', 'trackWidth', 'rearGrip', 'steerLock', 'tread'];
+export const PRESETS = {
+  stock: { name: 'Завод', note: 'Заводская настройка: ровное поведение на дороге.' },
+  drift: {
+    name: 'Дрифт', note: 'Скользкая корма, большой выворот руля и жёсткая подвеска: машина легко встаёт в занос и держит его газом.',
+    set: { stiffness: 1.35, damping: 1.25, camber: -3.25, trackWidth: 25, rearGrip: 0.8, steerLock: 1.35, tread: 0 }, clearance: (lo) => lo * 0.6,
+  },
+  offroad: {
+    name: 'Бездорожье', note: 'Максимальный клиренс, мягкие пружины и зубастый протектор: машина глотает кочки и цепляется за траву. На асфальте держит хуже.',
+    set: { stiffness: 0.65, damping: 1.4, camber: -0.5, trackWidth: 30, rearGrip: 1, steerLock: 1.1, tread: 1 }, clearance: (lo, hi) => hi,
+  },
+};
+export const clearanceRange = (id) => CARS[id].clearance || [-35, 50];
+export function presetValues(preset, id) {
+  const p = PRESETS[preset], d = DEFAULT_GARAGES[id];
+  if (!p.set) return Object.fromEntries(TUNING.map((k) => [k, d[k]]));
+  const v = { ...p.set, clearance: Math.round(p.clearance(...clearanceRange(id)) / 5) * 5 };
+  if (preset === 'drift' && CARS[id].awd) v.rearGrip = 0.7;      // полный привод сорвать труднее
+  return v;
+}
 
 // Кольцо по городу. Точки — координаты Blender [x, y, радиус скругления], движение правостороннее.
 // Высоту маршрут берёт с полотна сам, поэтому съезды и эстакаду отдельно описывать не нужно.

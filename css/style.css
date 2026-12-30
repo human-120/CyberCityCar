@@ -12,6 +12,7 @@
   /* поребрик — единственный декоративный мотив интерфейса */
   --curb: repeating-linear-gradient(180deg, var(--red) 0 10px, var(--paper) 10px 20px);
   --gut: clamp(18px, 4vw, 60px);
+  --dash-w: clamp(330px, 38vw, 620px);
 }
 * { box-sizing: border-box; margin: 0; }
 html, body { height: 100%; overflow: hidden; background: var(--ink); color: var(--paper); font: 400 16px/1.4 var(--text); }
@@ -163,6 +164,22 @@ input[type="range"]::-moz-range-thumb { width: 12px; height: 22px; border: 0; bo
 #telemetry { position: absolute; left: 26px; top: 170px; font: 12.5px/1.5 ui-monospace, Menlo, Consolas, monospace; padding: 8px 11px; background: var(--ink-soft); border-radius: 5px; text-shadow: none; display: none; }
 #telemetry.on { display: block; }
 
+/* ---------- Приборы сверху по центру ---------- */
+#dash, #dashHint { display: none; }
+body:not([data-dash="corner"]) #dash { display: block; position: absolute; left: 50%; top: 10px; transform: translateX(-50%); width: var(--dash-w); aspect-ratio: 480 / 150; }
+body[data-dash="strip"] #dash, body[data-dash="arc"] #dash { top: 0; }
+body:not([data-dash="corner"]) .cluster { display: none; }
+body:not([data-dash="corner"]) .center { top: calc(var(--dash-w) * .3125 + 40px); }
+body:not([data-dash="corner"]) #dashHint { display: block; position: absolute; left: 0; right: 0; top: calc(var(--dash-w) * .3125 + 12px); text-align: center; font-size: 15px; }
+.dashes { display: grid; grid-template-columns: 1fr 1fr; gap: 9px; }
+.dashes label { position: relative; cursor: pointer; padding: 8px 8px 6px; border: 1px solid var(--line); border-radius: 6px; background: linear-gradient(180deg, #56626a, #39434a); }
+.dashes label:hover { border-color: rgba(242, 241, 236, .5); }
+.dashes input { position: absolute; opacity: 0; }
+.dashes canvas { display: block; width: 100%; aspect-ratio: 480 / 150; }
+.dashes span { display: block; font: 700 20px/1.15 var(--cond); } .dashes small { margin: 0; color: #d6dbdb; }
+.dashes label:has(input:checked) { border-color: var(--paper); box-shadow: 0 0 0 1px var(--paper); }
+.dashes label:has(input:focus-visible) { outline: 2px solid var(--yellow); outline-offset: 2px; }
+
 #touch { display: none; }
 @media (hover: none) and (pointer: coarse) {
   [data-screen="race"] #touch { position: fixed; left: 12px; right: 12px; bottom: 12px; display: flex; justify-content: space-between; align-items: flex-end; pointer-events: none; }
@@ -186,10 +203,14 @@ input[type="range"]::-moz-range-thumb { width: 12px; height: 22px; border: 0; bo
   #screen-menu::before { background: linear-gradient(0deg, rgba(20, 24, 28, .88) 34%, rgba(20, 24, 28, 0) 78%); }
   #lapTime { font-size: 40px; } .timing { left: 16px; top: 14px; font-size: 18px; } .hudButtons { right: 12px; top: 12px; }
   .center { top: 30%; }
+  :root { --dash-w: min(330px, 88vw); }
+  body:not([data-dash="corner"]) #dash { top: 232px; } body:not([data-dash="corner"]) .center { top: 372px; } body:not([data-dash="corner"]) #dashHint { display: none; }
+  body:not([data-dash="corner"]) #nav { top: 340px; }
   .mapPanel { top: auto; right: 0; width: 100%; padding: 14px 18px 16px; gap: 9px; } .mapPanel h2 { font-size: 32px; } #mapInfo { min-height: 0; }
   .legend { grid-template-columns: 1fr 1fr; gap: 5px 12px; font-size: 13.5px; margin-top: 2px; } .zoom { bottom: auto; top: 14px; right: 14px; }
 }
 @media (max-height: 560px) {
+  :root { --dash-w: clamp(260px, 36vw, 380px); }
   .logo { font-size: 64px; } .menu { margin-top: 10px; } .menu button { font-size: 30px; padding-block: 2px; } .keys { bottom: 10px; font-size: 13px; gap: 4px 14px; }
   .lead { margin-top: 8px; } .side:not(.panel) { transform: translateY(-62%); }
 }

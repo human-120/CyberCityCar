@@ -1,6 +1,7 @@
 // Меню, настройки, гараж, HUD и сохранение в localStorage.
-import { STORAGE_KEY, DEFAULT_SETTINGS, DEFAULT_GARAGES, PAINTS, RIM_PAINTS, RIM_STYLES, CARS } from './config.js';
+import { STORAGE_KEY, DEFAULT_SETTINGS, DEFAULT_GARAGES, PAINTS, RIM_PAINTS, RIM_STYLES, CARS, TUNING, PRESETS, presetValues, clearanceRange } from './config.js';
 import { meters } from './nav.js';
+import { Dash, DASHES } from './dash.js';
 import { setupRating } from './car.js';
 import { clamp } from './util.js';
 
@@ -14,12 +15,13 @@ export function loadStore() {
   const lap = (b) => (b?.time > 0 && Array.isArray(b.splits) ? b : null);
   // У каждой машины свои настройки гаража и свой рекорд
   const store = {
-    settings: pick(DEFAULT_SETTINGS, raw.settings), car: CARS[raw.car] ? raw.car : 'coupe', forest: raw.best,
-    garages: { coupe: pick(DEFAULT_GARAGES.coupe, raw.garage), taycan: pick(DEFAULT_GARAGES.taycan, raw.garageTaycan) },
-    bests: { coupe: lap(raw.bestCity), taycan: lap(raw.bestTaycan) },
+    settings: pick(DEFAULT_SETTINGS, raw.settings), car: CARS[raw.car] ? raw.car : 'coupe', raw,
+    garages: { coupe: pick(DEFAULT_GARAGES.coupe, raw.garage), taycan: pick(DEFAULT_GARAGES.taycan, raw.garageTaycan), pickup: pick(DEFAULT_GARAGES.pickup, raw.garagePickup) },
+    bests: { coupe: lap(raw.bestCity), taycan: lap(raw.bestTaycan), pickup: lap(raw.bestPickup) },
     get garage() { return this.garages[this.car]; },
     get best() { return this.bests[this.car]; }, set best(v) { this.bests[this.car] = v; },
   };
+  if (!DASHES[store.settings.dash]) store.settings.dash = DEFAULT_SETTINGS.dash;
   if (!['low', 'medium', 'high'].includes(store.settings.quality)) store.settings.quality = 'medium';
   store.settings.drawDistance = clamp(store.settings.drawDistance, 300, 2500);
   for (const id in store.garages) {
@@ -30,9 +32,9 @@ export function loadStore() {
   return store;
 }
 export function saveStore(store) {
-  // Рекорд лесной трассы (best) остаётся в хранилище, городской лежит отдельно
-  const { settings, car, garages, bests, forest } = store;
-  try { localStorage.setItem(STORAGE_KEY, JSON.stringify({ settings, car, garage: garages.coupe, garageTaycan: garages.taycan, bestCity: bests.coupe, bestTaycan: bests.taycan, best: forest })); } catch { /* приватный режим */ }
+  // Лесная игра хранит своё в той же ячейке: чужие поля сохраняем как есть
+  const { settings, car, garages, bests, raw } = store;
+  try { localStorage.setItem(STORAGE_KEY, JSON.stringify({ ...raw, settings: { ...raw.settings, ...settings }, car, garage: garages.coupe, garageTaycan: garages.taycan, garagePickup: garages.pickup, bestCity: bests.coupe, bestTaycan: bests.taycan, bestPickup: bests.pickup })); } catch { /* приватный режим */ }
 }
 
 export const formatTime = (t, digits = 1) => {
@@ -50,6 +52,7 @@ const NAV_ICON = {
   left: 'M30 42V24a8 8 0 0 0-8-8H10M18 7l-9 9 9 9', right: 'M18 42V24a8 8 0 0 1 8-8h12M30 7l9 9-9 9', back: 'M34 42V18a10 10 0 0 0-20 0v14M6 24l8 9 8-9',
   up: 'M8 40l28-26M22 11h16v16', down: 'M8 10l28 26M22 38h16V22', flag: 'M24 42V8M13 19L24 8l11 11',
 };
+FMT.tread = (v) => ['Дорожный', 'Всесезонный', 'Универсальный', 'Внедорожный', 'Грязевой'][Math.round(v * 4)];
 const QUALITY_NOTE = {
   low: 'Без отражений и свечения, меньше мелочей на улицах — для слабых компьютеров.',
   medium: 'Отражения в мокром асфальте, свечение неона, плотность пикселей до 1,5.',
@@ -73,6 +76,7 @@ export class UI {
   show(name) {
     document.body.dataset.screen = name;
     if (name !== 'race') this.focusFirst();
+    if (name === 'settings') for (const el of $$('#dashes label')) Dash.preview(el.querySelector('canvas'), el.querySelector('input').value);
   }
   focusFirst() { $(`#screen-${this.screen} button`)?.focus({ preventScroll: true }); }
 
@@ -93,6 +97,8 @@ export class UI {
   }
 
   bindSettings() {
+    $('#dashes').innerHTML = Object.entries(DASHES).map(([id, d]) => `<label><input type="radio" name="dash" value="${id}" data-set="dash"><canvas aria-hidden="true"></canvas><span>${d.name}</span><small>${d.place}</small></label>`).join('');
+    this.dash = new Dash($('#dash'));
     this.syncSettings();
     for (const el of $$('[data-set]')) {
       el.addEventListener(el.type === 'range' ? 'input' : 'change', () => {
@@ -110,12 +116,22 @@ export class UI {
       else if (el.type === 'radio') el.checked = el.value === v;
       else { el.value = v; this.paintRange(el, v); }
     }
+    if (this.dash.style !== s.dash || !document.body.dataset.dash) this.dash.set(s.dash);
     $('#qualityNote').textContent = QUALITY_NOTE[s.quality];
   }
 
   selectCar(id) { this.store.car = id; saveStore(this.store); this.syncGarage(); this.buildDial(); this.on.car(id); }
 
+  // Следующий вид приборов — клавиша V
+  nextDash() {
+    const ids = Object.keys(DASHES), s = this.store.settings;
+    s.dash = ids[(ids.indexOf(s.dash) + 1) % ids.length]; this.syncSettings(); saveStore(this.store);
+    this.flash('toast', `Приборы: ${DASHES[s.dash].name.toLowerCase()}`, 1200);
+  }
+
   bindGarage() {
+    $('#presets').innerHTML = Object.entries(PRESETS).map(([id, p]) => `<label><input type="radio" name="preset" value="${id}"><span>${p.name}</span></label>`).join('');
+    for (const el of $$('[name="preset"]')) el.addEventListener('change', () => { Object.assign(this.store.garage, presetValues(el.value, this.store.car)); this.syncGarage(); saveStore(this.store); this.on.preset(); });
     $('#cars').innerHTML = Object.entries(CARS).map(([id, c]) => `<label><input type="radio" name="car" value="${id}"><span>${c.name}</span></label>`).join('');
     for (const el of $$('[name="car"]')) el.addEventListener('change', () => this.selectCar(el.value));
     const swatch = (list, key, host) => {
@@ -139,6 +155,11 @@ export class UI {
     const g = this.store.garage;
     for (const el of $$('[name="car"]')) el.checked = el.value === this.store.car;
     $('#carNote').textContent = CARS[this.store.car].note;
+    const [lo, hi] = clearanceRange(this.store.car), cl = $('[data-car="clearance"]'); cl.min = lo; cl.max = hi;
+    // Какая готовая настройка сейчас стоит
+    const cur = Object.keys(PRESETS).find((p) => { const v = presetValues(p, this.store.car); return TUNING.every((k) => Math.abs(v[k] - g[k]) < 1e-6); });
+    for (const el of $$('[name="preset"]')) el.checked = el.value === cur;
+    $('#presetNote').textContent = cur ? PRESETS[cur].note : 'Своя настройка: ползунки ниже изменены вручную.';
     for (const el of $$('[data-car]')) {
       const v = g[el.dataset.car];
       if (el.type === 'radio') el.checked = +el.value === v;
@@ -166,17 +187,18 @@ export class UI {
     this.tach.style.strokeDasharray = `0 ${this.tachLen}`;
     let t = '';
     // Тахометр у бензиновой машины, мощность в процентах — у электрической
-    for (let k = 0; k <= (ev ? 5 : 8); k++) { const [x, y] = pt(A0 + (ev ? (SW * k) / 5 : (SW * k * 1000) / max), 74); t += `<text x="${x}" y="${y}">${ev ? k * 20 : k}</text>`; }
+    for (let k = 0; k <= (ev ? 5 : Math.floor(max / 1000)); k++) { const [x, y] = pt(A0 + (ev ? (SW * k) / 5 : (SW * k * 1000) / max), 74); t += `<text x="${x}" y="${y}">${ev ? k * 20 : k}</text>`; }
     $('#ticks').innerHTML = t;
     $('#gears').innerHTML = (ev ? ['R', 'D'] : ['R', 'N', 1, 2, 3, 4, 5, 6]).map((g) => `<li data-g="${g}">${g}</li>`).join('');
     this.gearEls = $$('#gears li');
-    this.el = Object.fromEntries(['gear', 'speed', 'lapTime', 'lapNo', 'lapInfo', 'gearHint', 'section', 'toast', 'count', 'telemetry', 'camName'].map((k) => [k, $(`#${k}`)]));
+    this.el = Object.fromEntries(['gear', 'speed', 'lapTime', 'lapNo', 'lapInfo', 'gearHint', 'dashHint', 'section', 'toast', 'count', 'telemetry', 'camName'].map((k) => [k, $(`#${k}`)]));
     this.dial = $('.dial'); this.dial.classList.toggle('ev', ev); this.cache = {};
   }
 
   text(k, v) { if (this.cache[k] !== v) { this.cache[k] = v; this.el[k].textContent = v; } }
 
   updateHud(car, race) {
+    this.dash.update(car);
     const g = car.gearName();
     this.text('gear', g);
     if (this.cache.g !== g) { this.cache.g = g; this.gearEls.forEach((e) => e.classList.toggle('on', e.dataset.g === g)); }
@@ -187,9 +209,10 @@ export class UI {
     this.text('lapTime', formatTime(race.time));
     this.text('lapNo', `Круг ${race.lap}`);
     this.text('lapInfo', [race.last && `Прошлый ${formatTime(race.last, 2)}`, race.best && `Лучший ${formatTime(race.best.time, 2)}`].filter(Boolean).join('\n'));
-    this.text('gearHint', car.gear < 0 ? `Задняя: W едет назад, S тормозит${car.P.electric ? ', ↑ — вперёд' : ''}` : car.P.electric ? '' : car.gear === 0 ? 'Нейтраль: ↑ включит 1, ↓ включит R'
+    const hint = car.gear < 0 ? `Задняя: W едет назад, S тормозит${car.P.electric ? ', ↑ — вперёд' : ''}` : car.P.electric ? '' : car.gear === 0 ? 'Нейтраль: ↑ включит 1, ↓ включит R'
       : car.rpm > car.P.redline - 250 && car.gear < 6 && !race.auto ? '↑ следующая передача'
-      : car.gear > 1 && car.rpm < 2300 && car.throttle > 0.5 && !race.auto ? '↓ понизьте передачу' : '');
+      : car.gear > 1 && car.rpm < car.P.limiter * 0.29 && car.throttle > 0.5 && !race.auto ? '↓ понизьте передачу' : '';
+    this.text('gearHint', hint); this.text('dashHint', hint);
   }
 
   flash(k, text, ms, kind = '') {

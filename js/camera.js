@@ -57,7 +57,7 @@ export class CameraRig {
     this.t += dt;
     const V = car.view, cam = this.cam;
     let fov = 50, ox = 0, oy = 0;
-    const portrait = this.w < this.h * 0.95;
+    const portrait = this.w < this.h * 0.95, big = car.P.view || { dist: 0, up: 0, span: 5.4, mid: 0.55 };
 
     if (this.mode === 'menu') {
       this.shotT += dt;
@@ -69,9 +69,9 @@ export class CameraRig {
         if (this.shot % 4 === 1) this.flyIdx = Math.floor(this.track.n * ((this.shot * 0.29) % 1));
       }
       if (this.shot % 2 === 0) {
-        const a = V.yaw + 0.55 + this.shotT * 0.16 + this.shot, r = (portrait ? 11.5 : 6.6) - this.shotT * 0.05;
+        const a = V.yaw + 0.55 + this.shotT * 0.16 + this.shot, r = (portrait ? 11.5 : 6.6) + big.dist * 1.2 - this.shotT * 0.05;
         cam.position.set(V.pos.x + Math.sin(a) * r, V.pos.y + 1.15 + this.shotT * 0.05, V.pos.z + Math.cos(a) * r);
-        this.look.set(V.pos.x, V.pos.y + 0.62, V.pos.z);
+        this.look.set(V.pos.x, V.pos.y + big.mid + 0.07, V.pos.z);
         fov = 42; ox = portrait ? 0 : -0.17; oy = portrait ? 0.22 : 0;
       } else if (this.shot % 4 === 1) {
         // Пролёт по маршруту на высоте кабины, под гирляндами и мостами
@@ -93,15 +93,16 @@ export class CameraRig {
       if (!this.dragging) this.orbit += dt * 0.16;
       // Машина целиком помещается в свободной от панели части экрана
       const free = portrait ? 1 : 1 - this.panel / this.w, p = this.orbitPitch;
-      const a = V.yaw + this.orbit, r = clamp(5.4 / (0.728 * (this.w / this.h) * free), 6.4, 13);
+      const a = V.yaw + this.orbit, r = clamp(big.span / (0.728 * (this.w / this.h) * free), 6.4 + big.dist, 14);
       cam.position.set(V.pos.x + Math.sin(a) * r * Math.cos(p), V.pos.y + 0.5 + Math.sin(p) * r, V.pos.z + Math.cos(a) * r * Math.cos(p));
-      this.look.set(V.pos.x, V.pos.y + 0.55, V.pos.z);
+      this.look.set(V.pos.x, V.pos.y + big.mid, V.pos.z);
       fov = 40; ox = portrait ? 0 : -this.panel / this.w / 2; oy = portrait ? 0.26 : 0;
       this.place(this.look, fov);
     } else if (this.mode === 'hood') {
       this.e.set(V.pitch, V.yaw + Math.PI, -V.roll * 0.8);
       this.q.setFromEuler(this.e);
-      this.tmp.set(0, 1.17, -0.42).applyQuaternion(this.q.clone());
+      const hc = car.P.hoodCam || [1.17, 0.42];
+      this.tmp.set(0, hc[0], -hc[1]).applyQuaternion(this.q.clone());
       cam.position.copy(V.pos).add(this.tmp); cam.position.y += V.heave + car.setup.ride;
       cam.quaternion.copy(this.q);
       cam.rotateX(-0.055);
@@ -113,20 +114,20 @@ export class CameraRig {
       const v = car.speed;
       const drift = car.u > 4 ? clamp(car.beta, -0.9, 0.9) * 0.6 : 0;
       const want = V.yaw + drift;
-      if (this.snap) { this.dir = want; this.y = V.pos.y; this.dist = 6; this.slope = car.gradF; }
+      if (this.snap) { this.dir = want; this.y = V.pos.y; this.dist = 6 + big.dist; this.slope = car.gradF; }
       this.dir += wrapAngle(want - this.dir) * (1 - Math.exp(-(4.2 + v * 0.05) * dt));
       this.y = damp(this.y, V.pos.y + Math.max(0, V.heave) * 0.5, 16, dt);
       this.slope = damp(this.slope, car.gradF, 3, dt);
-      this.dist = damp(this.dist, 5.6 + smoothstep(0, 75, v) * 1.3 - clamp(car.axF, -12, 12) * -0.02, 3, dt);
+      this.dist = damp(this.dist, 5.6 + big.dist + smoothstep(0, 75, v) * 1.3 - clamp(car.axF, -12, 12) * -0.02, 3, dt);
       const d = this.dist, sx = Math.sin(this.dir), sz = Math.cos(this.dir);
-      cam.position.set(V.pos.x - sx * d, this.y + 2.05 - this.slope * d * 0.85, V.pos.z - sz * d);
+      cam.position.set(V.pos.x - sx * d, this.y + 2.05 + big.up - this.slope * d * 0.85, V.pos.z - sz * d);
       const s = this.track.sample(cam.position.x, cam.position.z, V.pos.y + 0.6, (this.s ||= {}));
       cam.position.y = Math.max(cam.position.y, s.h + 0.9);
       // Стена между машиной и камерой: подъезжаем ближе
       const free = this.track.city.clear(V.pos.x, V.pos.z, cam.position.x, cam.position.z, cam.position.y);
       this.near = this.snap ? free : free < (this.near ?? 1) ? free : damp(this.near ?? 1, free, 4, dt);
       if (this.near < 0.999) { const k = Math.max(0.3, this.near - 0.06); cam.position.x = lerp(V.pos.x, cam.position.x, k); cam.position.z = lerp(V.pos.z, cam.position.z, k); }
-      this.look.set(V.pos.x + sx * 5, this.y + 1.0 + this.slope * 5, V.pos.z + sz * 5);
+      this.look.set(V.pos.x + sx * 5, this.y + 1.0 + big.up * 0.8 + this.slope * 5, V.pos.z + sz * 5);
       fov = 58 + smoothstep(10, 80, v) * 18;
       if (portrait) fov += 16;
       cam.up.copy(UP); cam.lookAt(this.look);

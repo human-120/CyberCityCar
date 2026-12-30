@@ -48,6 +48,7 @@ class Game {
       action: (a) => this.action(a),
       car: (id) => { const c = this.car, at = [c.x, c.y, c.z, c.yaw]; c.use(id); c.applyGarage(this.store.garage); c.placeAt(...at); this.race.best = this.store.best; },
       settings: (k) => { if (k === 'drawDistance') this.applyView(); if (k === 'quality') this.applyQuality(); this.audio.setVolumes(this.store.settings); if (k === 'telemetry') this.ui.telemetry(this.store.settings.telemetry); },
+      preset: () => { this.car.applyGarage(this.store.garage); this.car.poke(); },
       garage: (k) => { this.car.applyGarage(this.store.garage); if (['clearance', 'stiffness', 'damping'].includes(k)) this.car.poke(); },
     });
     this.ui.initMap(this.track);
@@ -121,6 +122,7 @@ class Game {
     if (code === 'ArrowUp') this.car.shift(1);
     else if (code === 'ArrowDown') this.car.shift(-1);
     else if (code === 'KeyC') this.action('camera');
+    else if (code === 'KeyV') this.action('dash');
     else if (code === 'KeyR') this.recover();
     else if (code === 'KeyM') this.action('map');
     else if (code === 'Escape' || code === 'KeyP') this.action('pause');
@@ -152,6 +154,7 @@ class Game {
     else if (a === 'mapOut') this.mapView.step(1 / 1.5);
     else if (a === 'mapMe') this.mapView.center(this.car.x, this.car.z, Math.max(2.6, this.mapView.zoom));
     else if (a === 'camera') this.showCam(this.rig.toggle());
+    else if (a === 'dash') this.ui.nextDash();
     else if (a === 'resetGarage') this.ui.resetGarage();
   }
 
